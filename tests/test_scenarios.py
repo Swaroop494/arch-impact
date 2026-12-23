@@ -151,6 +151,69 @@ def test_express_route_removed(run):
     assert "POST /orders" in hit.message and hit.severity == "breaking"
 
 
+def test_fastapi_router_prefixes_compose_across_files(run):
+    before = {
+        "app/__init__.py": "",
+        "app/users.py": "from fastapi import APIRouter\nrouter = APIRouter(prefix='/users')\n\n@router.get('/{id}')\ndef get_user(id: int):\n    return id\n\n@router.delete('/{id}')\ndef drop(id: int):\n    return id\n",
+        "app/main.py": "from fastapi import FastAPI\nfrom app import users\napp = FastAPI()\napp.include_router(users.router, prefix='/api')\n",
+        "tests/test_users.py": "def test_user(client):\n    assert client.get('/api/users/3').status_code == 200\n",
+    }
+    after = {**before, "app/users.py": before["app/users.py"].replace("@router.delete('/{id}')\ndef drop(id: int):\n    return id\n", "").replace("return id\n", "return {'id': id}\n")}
+    report = run(before, after)
+    [hit] = findings(report, "endpoint-removed")
+    assert "DELETE /api/users/{id}" in hit.message
+    assert report.tests == ["tests/test_users.py"]  # the test's URL matches the full path
+
+
+def test_fastapi_computed_prefix_keeps_the_bare_path(run):
+    before = {
+        "users.py": "from fastapi import APIRouter\nrouter = APIRouter()\n\n@router.get('/u')\ndef u():\n    return 1\n",
+        "main.py": "from fastapi import FastAPI\nfrom users import router\nPREFIX = '/v1'\napp = FastAPI()\napp.include_router(router, prefix=PREFIX)\n",
+    }
+    report = run(before, {**before, "users.py": before["users.py"].replace("'/u'", "'/v'")})
+    [hit] = findings(report, "endpoint-changed")
+    assert "`GET /u` is now `GET /v`" in hit.message
+
+
+def test_express_mounted_router_uses_the_full_path(run):
+    users = "const express = require('express');\nconst router = express.Router();\nrouter.get('/:id', (req, res) => res.json({}));\nrouter.delete('/:id', (req, res) => res.end());\nmodule.exports = router;\n"
+    before = {
+        "users.js": users,
+        "api.js": "const express = require('express');\nconst users = require('./users');\nconst api = express.Router();\napi.use('/users', users);\nmodule.exports = api;\n",
+        "server.js": "const express = require('express');\nconst api = require('./api');\nconst app = express();\napp.use('/api', api);\n",
+    }
+    report = run(before, {**before, "users.js": users.replace("router.delete('/:id', (req, res) => res.end());\n", "")})
+    [hit] = findings(report, "endpoint-removed")
+    assert "DELETE /api/users/:id" in hit.message
+
+
+def test_nestjs_controller_routes(run):
+    ctrl = (
+        "import { Controller, Get, Post, Param } from '@nestjs/common';\n\n@Controller('users')\nexport class UsersController {\n"
+        "  @Get(':id')\n  find(@Param('id') id: string) {\n    return id;\n  }\n\n  @Post()\n  create() {\n    return 1;\n  }\n}\n"
+    )
+    report = run({"users.controller.ts": ctrl}, {"users.controller.ts": ctrl.replace("@Get(':id')", "@Get('by-id/:id')")})
+    [hit] = findings(report, "endpoint-changed")
+    assert "`GET /users/:id` is now `GET /users/by-id/:id`" in hit.message
+    assert not findings(report, "endpoint-removed")  # POST /users is unchanged
+
+
+def test_django_urls_with_include(run):
+    before = {
+        "mysite/__init__.py": "",
+        "mysite/urls.py": "from django.urls import include, path\n\nurlpatterns = [\n    path('api/', include('shop.urls')),\n]\n",
+        "shop/__init__.py": "",
+        "shop/views.py": "def item_list(request):\n    return 1\n\n\ndef item_detail(request, pk):\n    return pk\n",
+        "shop/urls.py": "from django.urls import path, re_path\nfrom . import views\n\nurlpatterns = [\n    path('items/', views.item_list),\n    re_path(r'^items/(?P<pk>[0-9]+)/$', views.item_detail),\n]\n",
+    }
+    after = {**before, "shop/urls.py": before["shop/urls.py"].replace("path('items/', views.item_list),\n", "")}
+    report = run(before, after)
+    [hit] = findings(report, "endpoint-removed")
+    assert "`ANY /api/items/` was removed" in hit.message
+    report = run(before, {**before, "shop/views.py": before["shop/views.py"].replace("return 1", "return 2")})
+    assert any(e["endpoint"] == "ANY /api/items/" and e["status"] == "affected" for e in report.endpoints)
+
+
 def test_nextjs_route_handler_reached_through_a_helper(run):
     before = {
         "tsconfig.json": '{\n  // Next.js default\n  "compilerOptions": { "paths": { "@/*": ["./*"] }, },\n}\n',

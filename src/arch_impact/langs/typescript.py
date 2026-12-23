@@ -1,11 +1,11 @@
 """TypeScript and JavaScript: definitions, ESM and CommonJS imports/exports, uses, calls,
-Express-style routes, Next.js file routes and TanStack Router file routes."""
+Express-style routes and mounts, NestJS controllers, Next.js file routes and TanStack Router file routes."""
 
 from __future__ import annotations
 
 import re
 
-from ..model import Call, Param, Route, Symbol
+from ..model import Call, Mount, Param, Route, Symbol
 from .base import Extractor, line, text
 
 FUNCTION_VALUES = {"arrow_function", "function_expression", "function", "generator_function"}
@@ -16,6 +16,7 @@ SKIP = {
     "predefined_type", "hash_bang_line", "this", "super", "true", "false", "null", "undefined", "function_signature",
 }
 VERBS = {"get", "post", "put", "patch", "delete", "all", "options", "head"}
+NEST_VERBS = {"Get", "Post", "Put", "Patch", "Delete", "All", "Options", "Head"}
 HANDLERS = {"identifier", "member_expression", "arrow_function", "function_expression", "call_expression"}
 SERVER_PACKAGES = {"express", "fastify", "hono", "koa", "@koa/router", "koa-router", "restify", "polka", "elysia", "itty-router"}
 ROUTER_NAME = re.compile(r"^(app|router|server|routes?|[a-z]\w*Router)$")
@@ -45,6 +46,16 @@ def string_value(node) -> str | None:
     if node is None or node.type != "string":
         return None
     return "".join(text(c) for c in node.named_children if c.type == "string_fragment")
+
+
+def nest_call(decorator) -> tuple[str, str | None]:
+    """("Get", ":id") for @Get(':id'), ("Get", "") for @Get(), (name, None) when the path isn't a plain string."""
+    call = decorator.named_children[0] if decorator.named_children else None
+    if call is None or call.type != "call_expression":
+        return text(call), None
+    args = call.child_by_field_name("arguments")
+    values = [a for a in args.named_children if a.type != "comment"] if args is not None else []
+    return text(call.child_by_field_name("function")), string_value(values[0]) if values else ""
 
 
 def annotation_text(node) -> str:
@@ -118,6 +129,7 @@ class TypeScriptExtractor(Extractor):
             self.visit(heritage, sym)
             if body is not None:
                 self.visit_children(body, sym)
+                self.nest_routes(node, body, sym, outer)
             return sym
         if node.type in TYPES:
             body = node.child_by_field_name("body") or node.child_by_field_name("value")
@@ -394,6 +406,10 @@ class TypeScriptExtractor(Extractor):
             receiver, name = dotted(fn.child_by_field_name("object")), text(fn.child_by_field_name("property"))
             if receiver in ("vi", "jest") and name in ("mock", "doMock") and first is not None:
                 self.add_import(first, "", "", node, scope)  # a test that mocks a module depends on it
+            elif name == "use" and values and (first is None or first.startswith("/")) and self.is_router(receiver):
+                child = dotted(values[-1])  # app.use('/api', auth, router): the router comes last
+                if child != "?" and (first is not None or len(values) == 1):
+                    self.facts.mounts.append(Mount(receiver, first or "", child, line(node)))
             elif name in VERBS and first is not None and first.startswith("/"):
                 if self.facts.is_test:
                     scope.requests.append((name.upper(), first, line(node)))  # supertest: request(app).get('/x')
@@ -412,13 +428,32 @@ class TypeScriptExtractor(Extractor):
 
     def route(self, node, scope: Symbol, verb: str, path: str, handlers: list) -> None:
         """app.get('/users/:id', auth, handler): one handler symbol per route, holding everything it runs."""
-        # shortcut: app.use('/api', router) prefixes and router.route('/x').get() chains aren't followed yet; Phase 4.
+        # shortcut: router.route('/x').get() chains aren't followed yet.
         method = "ANY" if verb == "all" else verb.upper()
         outer = node.parent if node.parent is not None and node.parent.type == "expression_statement" else node
         sym = self.add(scope, f"{method} {path}", "handler", node, None, outer)
         for handler in handlers:
             self.visit(handler, sym)
-        self.facts.routes.append(Route(method, path, sym.qualname, line(node), "express-style"))
+        receiver = dotted(node.child_by_field_name("function").child_by_field_name("object"))
+        self.facts.routes.append(Route(method, path, sym.qualname, line(node), "express-style", receiver if "." not in receiver else ""))
+
+    def nest_routes(self, node, body, cls: Symbol, outer) -> None:
+        """NestJS: @Controller('users') on the class, @Get(':id') on a method -> GET /users/:id."""
+        decorators = [c for c in node.children if c.type == "decorator"] + [c for c in outer.children if c.type == "decorator"]
+        prefix = dict(nest_call(d) for d in decorators).get("Controller")
+        if prefix is None:  # not a controller, or a computed path we can't read
+            return
+        pending = []
+        for child in body.named_children:
+            if child.type == "decorator":
+                pending.append(child)
+                continue
+            method = self.facts.symbols.get(f"{cls.qualname}.{text(child.child_by_field_name('name'))}")
+            for verb, path in (nest_call(d) for d in pending):
+                if verb in NEST_VERBS and path is not None and method is not None and child.type == "method_definition":
+                    url = "/" + "/".join(p.strip("/") for p in (prefix, path) if p.strip("/"))
+                    self.facts.routes.append(Route(verb.upper().replace("ALL", "ANY"), url, method.qualname, line(child), "nestjs"))
+            pending = []
 
     def new(self, node, scope: Symbol) -> None:
         ctor, args = node.child_by_field_name("constructor"), node.child_by_field_name("arguments")

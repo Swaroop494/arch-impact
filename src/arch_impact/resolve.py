@@ -13,8 +13,10 @@ from __future__ import annotations
 import json
 import posixpath
 import re
+from collections import defaultdict
+from dataclasses import replace
 
-from .model import FileFacts, Import, node_id
+from .model import FileFacts, Import, node_id, split_id
 
 SCRIPT_EXTENSIONS = (".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs", ".cjs")
 ASSET = re.compile(
@@ -319,6 +321,17 @@ class Resolver:
             return node_id(target, "<module>")
         return self.lookup(target, imp.name)
 
+    def local(self, facts: FileFacts, expr: str) -> str | None:
+        """The node id of `name` or `module.name` as written in `facts`' file; None if it can't be followed."""
+        head, _, rest = expr.partition(".")
+        if not rest and head in facts.symbols:
+            return node_id(facts.path, head)
+        imp = next((i for i in facts.imports if i.alias == head and not i.reexport), None)
+        target = self.follow(facts, imp) if imp is not None else None
+        if target is not None and target.endswith("::<module>"):  # a module: its name, or its default export
+            return self.lookup(split_id(target)[0], rest or "default")
+        return None if rest else target
+
     def _python_name(self, facts: FileFacts, name: str) -> str | None:
         if name in facts.symbols and "." not in name and name != "<module>":
             return node_id(facts.path, name)
@@ -358,3 +371,44 @@ class Resolver:
             if name in facts.symbols and "." not in name and name != "<module>":
                 return node_id(facts.path, name)
         return None
+
+
+def prefixed(facts: dict[str, FileFacts], resolver: Resolver) -> dict[str, FileFacts]:
+    """Facts whose routes carry their full path: the prefixes of every router they hang under, followed
+    across files. A router nobody mounts, or mounted under a prefix we can't read, keeps its bare paths."""
+    own: dict[str, str] = {}
+    parents: dict[str, list[tuple[str, str]]] = defaultdict(list)
+    for path, f in facts.items():
+        for m in f.mounts:
+            if m.module:
+                target = resolver.module(path, m.module, f.lang)
+                child = node_id(target, m.child) if target else None
+            else:
+                child = resolver.local(f, m.child)
+            if child is None:
+                continue
+            if not m.parent:
+                own[child] = m.prefix
+            else:  # a parent we can't follow (e.g. `app` made inside create_app()) is a root
+                parents[child].append((resolver.local(f, m.parent) or node_id(path, m.parent), m.prefix))
+
+    def full(nid: str, seen: frozenset) -> list[str]:
+        mine = own.get(nid, "")
+        above = [(p, pre) for p, pre in parents.get(nid, ()) if p not in seen]
+        if not above:
+            return [mine]
+        return list(dict.fromkeys(join(join(top, pre), mine) for p, pre in above for top in full(p, seen | {nid})))
+
+    out = dict(facts)
+    for path, f in facts.items():
+        routes = []
+        for r in f.routes:
+            heads = full(node_id(path, r.router), frozenset()) if r.router else [""]
+            routes += [replace(r, path=join(h, r.path)) if h else r for h in heads]
+        if routes != f.routes:
+            out[path] = replace(f, routes=routes)
+    return out
+
+
+def join(prefix: str, path: str) -> str:
+    return prefix.rstrip("/") + "/" + path.lstrip("/") if prefix and path else prefix or path

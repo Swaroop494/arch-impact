@@ -70,6 +70,19 @@ class Route:
     handler: str  # qualname of the handler symbol in the same file
     line: int
     framework: str
+    router: str = ""  # module-level name the route is registered on (router, app, urlpatterns); "" = path is complete
+
+
+@dataclass
+class Mount:
+    """`app.include_router(r, prefix="/api")`, `app.use('/api', r)`, `path('api/', include('x.urls'))`:
+    routes on `child` are served under `prefix`, after the parent's own prefixes. parent "" = child's own prefix."""
+
+    parent: str  # name in this file
+    prefix: str
+    child: str  # name or dotted name in this file; with `module`, a name inside that module
+    line: int
+    module: str = ""  # import spec of the module holding `child` (Django include)
 
 
 @dataclass
@@ -80,6 +93,7 @@ class FileFacts:
     imports: list[Import] = field(default_factory=list)
     exports: dict[str, str] = field(default_factory=dict)  # TS/JS: exported name -> local name
     routes: list[Route] = field(default_factory=list)
+    mounts: list[Mount] = field(default_factory=list)
     is_test: bool = False
     error: bool = False  # Tree-sitter hit syntax it could not parse; facts may be partial
 

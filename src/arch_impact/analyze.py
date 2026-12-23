@@ -12,7 +12,7 @@ from .graph import RANK, Graph, build
 from .langs import FAMILY, language_of
 from .langs.base import is_test
 from .model import SCHEMA_VERSION, FileFacts, Hit, Report, area, label, split_id
-from .resolve import Resolver, is_config
+from .resolve import Resolver, is_config, prefixed
 
 UNSUPPORTED_CODE = {
     ".go", ".java", ".kt", ".kts", ".rb", ".php", ".cs", ".rs", ".swift", ".scala", ".c", ".cc", ".cpp", ".h", ".hpp",
@@ -54,6 +54,8 @@ def analyze(
     rh = Resolver(set(head_files), head_facts, git.read_files(root, head, [p for p in head_files if is_config(p)]))
     unchanged = {p: f for p, f in head_facts.items() if p not in changed_new}
     rb = Resolver(set(base_files), unchanged | base_facts, git.read_files(root, merge_base, [p for p in base_files if is_config(p)]))
+    head_facts = prefixed(head_facts, rh)
+    base_facts = {p: f for p, f in prefixed(unchanged | base_facts, rb).items() if p in base_facts}
     graph = build(head_facts, rh)
 
     pairs = [
@@ -170,7 +172,8 @@ def working_tree_graph(repo: str, cache_dir: str | None = None) -> Graph:
     cache = FactCache(cache_dir)
     facts = parse(root, None, files, set(), cache)
     cache.save()
-    return build(facts, Resolver(set(files), facts, git.read_files(root, None, [p for p in files if is_config(p)])))
+    resolver = Resolver(set(files), facts, git.read_files(root, None, [p for p in files if is_config(p)]))
+    return build(prefixed(facts, resolver), resolver)
 
 
 def impact_of(repo: str, target: str, depth: int = 4, include_possible: bool = False, cache_dir: str | None = None) -> tuple[list[Hit], list[str]]:

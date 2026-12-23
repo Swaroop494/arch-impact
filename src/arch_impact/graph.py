@@ -203,7 +203,11 @@ class Linker:
                 return [(found, "exact")] if found else []
             if rest:
                 return []
-            return self._member(self.resolver.follow(f, imp), attr, "exact")  # an imported class: Model.create()
+            target = self.resolver.follow(f, imp)
+            if target and target.endswith("::<module>"):  # from pkg import views: views.detail()
+                found = self.resolver.lookup(split_id(target)[0], attr)
+                return [(found, "exact")] if found else []
+            return self._member(target, attr, "exact")  # an imported class: Model.create()
         if receiver in f.symbols and f.symbols[receiver].kind == "class":  # a class from this file
             return self._member(node_id(f.path, receiver), attr, "exact")
         typ = sym.local_types.get(receiver) or self.module_types.get(receiver)
