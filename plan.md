@@ -99,8 +99,9 @@ walk instead of a module-level map.
 - [ ] NestJS and Django routes.
 - [ ] Request/response models: Pydantic fields, and TS types used by handlers.
 - [ ] Inheritance and override links. DI-style receivers (`self.repo` set outside `__init__`).
-- [ ] blast-radius parity in TS resolution: tsconfig project references, `extends` from node_modules,
-      package.json `exports`/`imports` maps.
+- [x] blast-radius parity in TS resolution: tsconfig project references, `extends` from node_modules and
+      workspace packages (arrays too), package.json `exports`/`imports` maps, and `outDir` paths mapped back
+      to `rootDir` sources.
 - [ ] Spec files: when they change, run oasdiff, `buf breaking` or graphql-inspector if installed.
 - [ ] Architecture rules from config: forbidden dependencies between areas, new cycles.
 

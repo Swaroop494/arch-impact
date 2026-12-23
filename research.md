@@ -201,8 +201,10 @@ Dogfooding led to these fixes, all covered by tests now:
   Reflection, `getattr`, dependency-injection containers and string-registered handlers are invisible.
 - Router prefixes (`APIRouter(prefix=…)`, `app.use('/api', router)`) aren't added to route paths yet
   (Phase 4).
-- tsconfig: `paths`, `baseUrl` and relative `extends` work. Project references, `extends` from
-  node_modules, and package.json `exports` maps don't yet.
+- tsconfig: `paths`, `baseUrl`, `extends` (relative, node_modules, workspace packages), project references
+  and package.json `exports`/`imports` maps work. Inherited `paths`/`outDir`/`rootDir` are read relative to
+  the child config, an unset `rootDir` is the config's folder, and `extends` only finds files named
+  `tsconfig*.json`, `jsconfig*.json` or `package.json`.
 - Python decides what is "public" by `__all__` or `__init__.py`. JS/TS uses explicit exports, in packages
   whose package.json isn't `"private": true`.
 - Tests ran on Python 3.14 only; `requires-python` is 3.11+.
