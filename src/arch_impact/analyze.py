@@ -119,9 +119,9 @@ def analyze(
 
 def make_hits(reached: dict, graph: Graph, changed_new: set[str]) -> list[Hit]:
     hits = []
-    for nid, (confidence, hop, via, reason, _line) in reached.items():
+    for nid, (confidence, hop, via, reason, line) in reached.items():
         node = graph.nodes[nid]
-        hits.append(Hit(nid, node.kind, node.file, node.line, hop, confidence, via, reason, area(node.file), node.test, node.file in changed_new))
+        hits.append(Hit(nid, node.kind, node.file, node.line, hop, confidence, via, reason, area(node.file), node.test, node.file in changed_new, line))
     return sorted(hits, key=lambda h: (h.hop, RANK[h.confidence], h.id))
 
 

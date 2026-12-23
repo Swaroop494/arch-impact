@@ -128,6 +128,7 @@ class Hit:
     area: str
     test: bool
     updated: bool  # its file is part of this change set
+    at: int = 0  # the line in `file` where it uses `via` (0 for changed symbols)
 
 
 @dataclass
