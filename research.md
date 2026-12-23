@@ -215,6 +215,9 @@ Dogfooding led to these fixes, all covered by tests now:
   and was never run here (it isn't installed by default).
 - SCIP: the index is read from the working tree, not `--head`; a file edited after indexing isn't detected,
   so its lines can be off. Same-file possible links aren't pruned.
+- Models: a field whose type changed isn't flagged, and `Optional[...]` without a default counts as
+  required. Overrides: interface method signatures and `super().x()` aren't followed; an override that
+  already didn't fit is flagged once either side changes.
 - Cycles are found between files, not areas; imports inside functions don't count.
 - Python decides what is "public" by `__all__` or `__init__.py`. JS/TS uses explicit exports, in packages
   whose package.json isn't `"private": true`.

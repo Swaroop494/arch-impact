@@ -98,8 +98,10 @@ walk instead of a module-level map.
 - [x] Router prefixes: `include_router(prefix=…)`, `APIRouter(prefix=…)`, Flask blueprints,
       `app.use('/api', r)`, composed across files.
 - [x] NestJS (`@Controller` + method decorators) and Django (`path`, `re_path`, `include`) routes.
-- [ ] Request/response models: Pydantic fields, and TS types used by handlers.
-- [ ] Inheritance and override links. DI-style receivers (`self.repo` set outside `__init__`).
+- [x] Request/response models: Pydantic fields and TS interfaces, types and DTO classes used by handlers.
+      A removed field or a newly required one on an endpoint's model is breaking (`model-changed`).
+- [x] Inheritance and override links (`override-mismatch` when an override no longer fits). DI-style
+      receivers: class annotations and `self.x = param` in any method give likely links.
 - [x] blast-radius parity in TS resolution: tsconfig project references, `extends` from node_modules and
       workspace packages (arrays too), package.json `exports`/`imports` maps, and `outDir` paths mapped back
       to `rootDir` sources.
@@ -115,7 +117,8 @@ walk instead of a module-level map.
 - [x] A precise mode that reads SCIP indexes when the repo has them: `--scip PATH`, config `scip`, action
       input `scip`, or `index.scip` at the root. Confirmed links become exact, unbacked name-only guesses
       are dropped. No new dependency: a small protobuf reader.
-- [ ] A GitHub App, only if installing org-wide with zero config matters.
+- [ ] A GitHub App, only if installing org-wide with zero config matters. Not built (2026-12-23): nobody
+      has asked for it yet, and it needs a hosted server, against the "no server" decision above.
 
 ## Quality bar (kept from the plan)
 
