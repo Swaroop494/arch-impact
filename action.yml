@@ -66,7 +66,7 @@ runs:
 
     - name: Restore parsed-file cache
       if: inputs.cache == 'true'
-      uses: actions/cache@v5
+      uses: actions/cache@v6
       with:
         path: ${{ runner.temp }}/arch-impact-cache
         key: arch-impact-facts-${{ runner.os }}-${{ github.sha }}
@@ -138,7 +138,7 @@ runs:
         (inputs.comment == 'always' && github.event.pull_request) ||
         (inputs.comment == 'auto' && github.event_name == 'pull_request' &&
          github.event.pull_request.head.repo.full_name == github.repository)
-      uses: actions/github-script@v8
+      uses: actions/github-script@v9
       env:
         ACTION_PATH: ${{ github.action_path }}
         REPORT_MD: ${{ runner.temp }}/arch-impact/report.md
