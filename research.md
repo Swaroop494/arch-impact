@@ -207,6 +207,9 @@ Dogfooding led to these fixes, all covered by tests now:
   and package.json `exports`/`imports` maps work. Inherited `paths`/`outDir`/`rootDir` are read relative to
   the child config, an unset `rootDir` is the config's folder, and `extends` only finds files named
   `tsconfig*.json`, `jsconfig*.json` or `package.json`.
+- Spec checks were tested with a fake tool; the buf and graphql-inspector output formats come from their
+  docs, not real runs. Added or deleted specs aren't checked, and buf sees the changed `.proto` alone.
+- Cycles are found between files, not areas; imports inside functions don't count.
 - Python decides what is "public" by `__all__` or `__init__.py`. JS/TS uses explicit exports, in packages
   whose package.json isn't `"private": true`.
 - Tests ran on Python 3.14 only; `requires-python` is 3.11+.

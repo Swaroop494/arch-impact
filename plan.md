@@ -103,8 +103,9 @@ walk instead of a module-level map.
 - [x] blast-radius parity in TS resolution: tsconfig project references, `extends` from node_modules and
       workspace packages (arrays too), package.json `exports`/`imports` maps, and `outDir` paths mapped back
       to `rootDir` sources.
-- [ ] Spec files: when they change, run oasdiff, `buf breaking` or graphql-inspector if installed.
-- [ ] Architecture rules from config: forbidden dependencies between areas, new cycles.
+- [x] Spec files: when they change, run oasdiff, `buf breaking` or graphql-inspector if installed (list
+      args, 60 s limit); otherwise one note naming the tool. Off with `spec-tools = false`.
+- [x] Architecture rules from config: `forbid` between areas (breaking), new file-level import cycles (risky).
 
 ## Phase 5 · More languages and precision
 

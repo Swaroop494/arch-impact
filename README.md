@@ -113,6 +113,8 @@ fail-on = "breaking"                    # default for --fail-on
 fail-on-risk = "critical"
 depth = 4
 huge-pr = 400                           # more changed symbols than this: follow 2 links only
+forbid = ["ui -> db", "billing -> internal*"]   # area globs: a new import across one is breaking
+spec-tools = true                       # oasdiff, buf, graphql-inspector on changed specs, if installed
 
 [areas]                                 # beats the folder-based areas
 billing = ["src/payments/*", "src/invoices/*"]
