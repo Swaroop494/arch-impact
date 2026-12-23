@@ -199,8 +199,10 @@ Dogfooding led to these fixes, all covered by tests now:
 
 - **Syntax only, no types.** Calls on objects whose class can't be inferred are *possible* links.
   Reflection, `getattr`, dependency-injection containers and string-registered handlers are invisible.
-- Router prefixes (`APIRouter(prefix=…)`, `app.use('/api', router)`) aren't added to route paths yet
-  (Phase 4).
+- Router prefixes (`APIRouter(prefix=…)`, `include_router`, `register_blueprint`, `app.use('/api', r)`,
+  Django `include()`) are applied when they are string literals. A change to the mounting file alone
+  doesn't flag the routes below it. NestJS `setGlobalPrefix`/`RouterModule`, Express `router.route()`
+  chains and `re_path` regex matching aren't covered.
 - tsconfig: `paths`, `baseUrl`, `extends` (relative, node_modules, workspace packages), project references
   and package.json `exports`/`imports` maps work. Inherited `paths`/`outDir`/`rootDir` are read relative to
   the child config, an unset `rootDir` is the config's folder, and `extends` only finds files named

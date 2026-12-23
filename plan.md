@@ -95,8 +95,9 @@ walk instead of a module-level map.
 
 ## Phase 4 · Deeper contracts and architecture
 
-- [ ] Router prefixes: `include_router(prefix=…)`, `APIRouter(prefix=…)`, `app.use('/api', r)`.
-- [ ] NestJS and Django routes.
+- [x] Router prefixes: `include_router(prefix=…)`, `APIRouter(prefix=…)`, Flask blueprints,
+      `app.use('/api', r)`, composed across files.
+- [x] NestJS (`@Controller` + method decorators) and Django (`path`, `re_path`, `include`) routes.
 - [ ] Request/response models: Pydantic fields, and TS types used by handlers.
 - [ ] Inheritance and override links. DI-style receivers (`self.repo` set outside `__init__`).
 - [x] blast-radius parity in TS resolution: tsconfig project references, `extends` from node_modules and

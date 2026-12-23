@@ -43,8 +43,8 @@ Each link between two pieces of code has a confidence: **exact** (followed throu
 (a method on an object whose class was inferred) or **possible** (matched by method name only, hidden
 unless you pass `--all`).
 
-Languages: Python, TypeScript, TSX, JavaScript. Frameworks: FastAPI, Flask, Express-style routers,
-Next.js (app and pages routers), TanStack Router.
+Languages: Python, TypeScript, TSX, JavaScript. Frameworks: FastAPI, Flask, Express-style routers
+(with router prefixes), NestJS, Django, Next.js (app and pages routers), TanStack Router.
 
 ## Use it
 
@@ -139,8 +139,8 @@ the report.
 ## Limits
 
 It reads syntax, not types. Calls on objects whose class it can't infer, reflection, dependency-injection
-containers and string-registered handlers are invisible or only *possible*. Router prefixes aren't applied
-to route paths yet. The full list is in [research.md](research.md#7-known-limits).
+containers and string-registered handlers are invisible or only *possible*. Router prefixes that
+aren't string literals are left off. The full list is in [research.md](research.md#7-known-limits).
 
 ## Develop
 
