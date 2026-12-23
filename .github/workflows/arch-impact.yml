@@ -1,0 +1,20 @@
+# Step 1 of 2: analyse the pull request with read-only access, then upload the report.
+# Safe for fork PRs: nothing here can write to the repo. Step 2 (arch-impact-comment.yml) posts it.
+name: arch-impact
+
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  analyse:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0 # the merge base must be in the clone
+      - uses: ./ # in your repo: Swaroop494/arch-impact@v0
+        with:
+          comment: never # arch-impact-comment.yml comments, for fork PRs too

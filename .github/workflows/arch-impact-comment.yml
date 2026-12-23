@@ -1,0 +1,23 @@
+# Step 2 of 2: post the report uploaded by arch-impact.yml as one sticky comment.
+# workflow_run runs this file from the default branch, so a PR cannot change what it does.
+# Never use pull_request_target with a checkout of the PR's code instead.
+name: arch-impact comment
+
+on:
+  workflow_run:
+    workflows: [arch-impact]
+    types: [completed]
+
+permissions:
+  actions: read # to download the report
+  pull-requests: write # to comment
+
+jobs:
+  comment:
+    if: github.event.workflow_run.event == 'pull_request' && github.event.workflow_run.conclusion != 'cancelled'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6 # the default branch, not the PR; only to use ./comment below
+        with:
+          persist-credentials: false
+      - uses: ./comment # in your repo: Swaroop494/arch-impact/comment@v0

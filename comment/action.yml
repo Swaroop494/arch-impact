@@ -1,0 +1,56 @@
+name: arch-impact comment
+description: >-
+  Post the report of an arch-impact run on a pull request, from a workflow_run workflow. Safe for fork PRs:
+  the analysis runs without write access, and this step only posts text after checking which PR it is for.
+author: Swaroop494
+branding:
+  icon: message-square
+  color: orange
+
+inputs:
+  artifact-name:
+    description: Name of the artifact the arch-impact step uploaded.
+    default: arch-impact
+  github-token:
+    description: Token with pull-requests write and actions read.
+    default: ${{ github.token }}
+
+runs:
+  using: composite
+  steps:
+    - name: Download the report
+      uses: actions/download-artifact@v8
+      with:
+        name: ${{ inputs.artifact-name }}
+        run-id: ${{ github.event.workflow_run.id }}
+        github-token: ${{ inputs.github-token }}
+        path: ${{ runner.temp }}/arch-impact-comment
+
+    - name: Post or update the comment
+      uses: actions/github-script@v8
+      env:
+        ACTION_PATH: ${{ github.action_path }}
+        FOLDER: ${{ runner.temp }}/arch-impact-comment
+      with:
+        github-token: ${{ inputs.github-token }}
+        script: |
+          const fs = require('fs');
+          const run = context.payload.workflow_run;
+          if (!run || run.event !== 'pull_request') {
+            core.setFailed('Run this from a workflow_run workflow triggered by a pull_request workflow.');
+            return;
+          }
+          // The artifact was written by code from the PR: trust nothing in it until checked.
+          const raw = fs.readFileSync(`${process.env.FOLDER}/pr-number.txt`, 'utf8').trim();
+          if (!/^\d{1,10}$/.test(raw)) {
+            core.setFailed(`Not a pull request number: ${JSON.stringify(raw.slice(0, 20))}`);
+            return;
+          }
+          const { owner, repo } = context.repo;
+          const { data: pr } = await github.rest.pulls.get({ owner, repo, pull_number: Number(raw) });
+          if (pr.head.sha !== run.head_sha) {
+            core.warning(`PR #${raw} is at ${pr.head.sha}, but this report is for ${run.head_sha}: a newer run will comment.`);
+            return;
+          }
+          const sticky = require(`${process.env.ACTION_PATH}/sticky.js`);
+          await sticky({ github, context, core, issue: pr.number, bodyPath: `${process.env.FOLDER}/report.md` });

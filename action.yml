@@ -1,0 +1,158 @@
+name: arch-impact
+description: Semantic diff and impact map for pull requests, posted as one sticky comment. Tree-sitter, no LLM.
+author: Swaroop494
+branding:
+  icon: git-pull-request
+  color: orange
+
+inputs:
+  base:
+    description: Branch or commit to compare against. Default the pull request's base branch.
+    default: ""
+  fail-on:
+    description: Fail the step when findings this severe exist. never, risky or breaking.
+    default: never
+  fail-on-risk:
+    description: Fail the step when the risk level is this or higher. low, medium, high or critical.
+    default: ""
+  comment:
+    description: >-
+      Post or update one comment on the pull request. auto (only when the token can, so not on fork PRs),
+      always or never. For fork PRs use the workflow_run template with arch-impact/comment.
+    default: auto
+  annotations:
+    description: Annotate the top breaking and risky findings on their lines. true or false.
+    default: "true"
+  cache:
+    description: Cache parsed files between runs with actions/cache. true or false.
+    default: "true"
+  python-version:
+    description: Python to run arch-impact with.
+    default: "3.12"
+  args:
+    description: Extra arguments for `arch-impact diff`, e.g. `--depth 6 --all`.
+    default: ""
+  artifact-name:
+    description: Name of the uploaded artifact (report.md, report.json, impact-map.html, pr-number.txt).
+    default: arch-impact
+  github-token:
+    description: Token used to comment.
+    default: ${{ github.token }}
+
+outputs:
+  risk-level:
+    description: low, medium, high or critical.
+    value: ${{ steps.run.outputs.risk-level }}
+  risk-score:
+    description: 0 to 100.
+    value: ${{ steps.run.outputs.risk-score }}
+  breaking:
+    description: Number of breaking findings.
+    value: ${{ steps.run.outputs.breaking }}
+  report-json:
+    description: Path of the JSON report.
+    value: ${{ steps.run.outputs.report-json }}
+
+runs:
+  using: composite
+  steps:
+    - name: Set up uv
+      uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      with:
+        enable-cache: "false"
+
+    - name: Restore parsed-file cache
+      if: inputs.cache == 'true'
+      uses: actions/cache@v5
+      with:
+        path: ${{ runner.temp }}/arch-impact-cache
+        key: arch-impact-facts-${{ runner.os }}-${{ github.sha }}
+        restore-keys: arch-impact-facts-${{ runner.os }}-
+
+    - name: Analyse
+      id: run
+      shell: bash
+      env:
+        ACTION_PATH: ${{ github.action_path }}
+        INPUT_BASE: ${{ inputs.base }}
+        BASE_REF: ${{ github.base_ref }}
+        FAIL_ON: ${{ inputs.fail-on }}
+        FAIL_ON_RISK: ${{ inputs.fail-on-risk }}
+        ANNOTATE: ${{ inputs.annotations }}
+        USE_CACHE: ${{ inputs.cache }}
+        PY: ${{ inputs.python-version }}
+        EXTRA_ARGS: ${{ inputs.args }}
+        PR_NUMBER: ${{ github.event.pull_request.number }}
+      run: |
+        set -u
+        if [ "$(git rev-parse --is-shallow-repository)" = "true" ]; then
+          echo "::error title=arch-impact::The checkout is shallow. Use actions/checkout with fetch-depth: 0."
+          exit 2
+        fi
+        out="$RUNNER_TEMP/arch-impact"
+        venv="$RUNNER_TEMP/arch-impact-venv"
+        mkdir -p "$out"
+        uv venv --quiet --python "$PY" "$venv"
+        uv pip install --quiet --python "$venv" "$ACTION_PATH"
+        bin="$venv/bin"; [ -d "$venv/Scripts" ] && bin="$venv/Scripts"
+        tool="$bin/arch-impact"
+
+        base="$INPUT_BASE"
+        if [ -z "$base" ] && [ -n "$BASE_REF" ]; then base="origin/$BASE_REF"; fi
+        args=(diff --head HEAD --format json --out "$out/report.json")
+        [ -n "$base" ] && args+=(--base "$base")
+        [ "$FAIL_ON" != "never" ] && args+=(--fail-on "$FAIL_ON")
+        [ -n "$FAIL_ON_RISK" ] && args+=(--fail-on-risk "$FAIL_ON_RISK")
+        [ "$USE_CACHE" = "true" ] && args+=(--cache "$RUNNER_TEMP/arch-impact-cache")
+        # EXTRA_ARGS is split on spaces on purpose: it holds several flags
+        # shellcheck disable=SC2206
+        args+=($EXTRA_ARGS)
+
+        set +e
+        "$tool" "${args[@]}"
+        gate=$?
+        set -e
+        if [ "$gate" -ge 2 ]; then exit "$gate"; fi
+
+        "$tool" render "$out/report.json" --format md --out "$out/report.md"
+        cat "$out/report.md" >> "$GITHUB_STEP_SUMMARY"
+        if [ "$ANNOTATE" = "true" ]; then "$tool" render "$out/report.json" --format annotations; fi
+        printf '%s' "$PR_NUMBER" > "$out/pr-number.txt"
+
+        {
+          echo "gate=$gate"
+          echo "report-json=$out/report.json"
+          echo "risk-level=$(jq -r .risk.level "$out/report.json")"
+          echo "risk-score=$(jq -r .risk.score "$out/report.json")"
+          echo "breaking=$(jq '[.findings[] | select(.severity == "breaking")] | length' "$out/report.json")"
+        } >> "$GITHUB_OUTPUT"
+
+    - name: Comment on the pull request
+      if: >-
+        (inputs.comment == 'always' && github.event.pull_request) ||
+        (inputs.comment == 'auto' && github.event_name == 'pull_request' &&
+         github.event.pull_request.head.repo.full_name == github.repository)
+      uses: actions/github-script@v8
+      env:
+        ACTION_PATH: ${{ github.action_path }}
+        REPORT_MD: ${{ runner.temp }}/arch-impact/report.md
+      with:
+        github-token: ${{ inputs.github-token }}
+        script: |
+          const sticky = require(`${process.env.ACTION_PATH}/comment/sticky.js`);
+          await sticky({ github, context, core, issue: context.payload.pull_request.number, bodyPath: process.env.REPORT_MD });
+
+    - name: Upload the report
+      if: always() && steps.run.outputs.report-json != ''
+      uses: actions/upload-artifact@v7
+      with:
+        name: ${{ inputs.artifact-name }}
+        path: ${{ runner.temp }}/arch-impact/
+        retention-days: 14
+
+    - name: Apply the gate
+      if: steps.run.outputs.gate == '1'
+      shell: bash
+      run: |
+        echo "::error title=arch-impact::The change reached the fail-on threshold. See the report above."
+        exit 1
