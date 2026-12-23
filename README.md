@@ -49,13 +49,71 @@ uv run arch-impact diff --base main --head HEAD --format md --out report.md
 uv run arch-impact diff --fail-on breaking                # exit 1 if anything breaks: for CI
 uv run arch-impact impact src/app/users.py::get_user      # what depends on this, no diff needed
 uv run arch-impact graph --out graph.json                 # the whole dependency graph
+uv run arch-impact render report.json --format md         # a saved JSON report in another format
 ```
 
 - Formats: `text` (default), `md` (a pull-request comment with a map), `json` (schema version 1),
-  `mermaid`.
+  `mermaid`, `annotations` (GitHub Actions workflow commands).
 - Gates: `--fail-on breaking|risky`, `--fail-on-risk low|medium|high|critical`.
 - Exit codes: 0 done, 1 a gate was reached, 2 error.
-- Other options: `--repo PATH`, `--depth N` (default 4), `--all`.
+- Other options: `--repo PATH`, `--depth N` (default 4), `--all`, `--cache DIR` (or `ARCH_IMPACT_CACHE`):
+  parsed files are kept by git blob SHA, so a second run only parses what changed. Batches of 300 or
+  more files are parsed in parallel.
+
+## In GitHub Actions
+
+Same-repo pull requests only: one workflow.
+
+```yaml
+on: pull_request
+permissions:
+  contents: read
+  pull-requests: write
+jobs:
+  arch-impact:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0               # the merge base must be in the clone
+      - uses: Swaroop494/arch-impact@v0
+        with:
+          fail-on: breaking            # optional; the default only reports
+```
+
+Pull requests from forks too: two workflows, as in this repo's
+[arch-impact.yml](.github/workflows/arch-impact.yml) (analyse with read-only access, `comment: never`)
+and [arch-impact-comment.yml](.github/workflows/arch-impact-comment.yml) (on `workflow_run`, posts the
+report after checking it belongs to that PR's head commit). Never use `pull_request_target` with a
+checkout of the PR.
+
+Each run writes the report to the job summary, keeps one comment up to date (found by
+`<!-- arch-impact -->`), annotates the top breaking and risky findings on their lines, and uploads
+`report.md` and `report.json` as the `arch-impact` artifact. Inputs: `base`, `fail-on`, `fail-on-risk`,
+`comment` (auto, always, never), `annotations`, `cache`, `python-version`, `args`, `artifact-name`.
+Outputs: `risk-level`, `risk-score`, `breaking`, `report-json`.
+
+## Configure (optional)
+
+In `.arch-impact.toml`, or under `[tool.arch-impact]` in pyproject.toml. Every key is checked; a typo
+is an error.
+
+```toml
+include = ["src/*"]                     # analyse only these (fnmatch: * crosses folders)
+exclude = ["src/legacy/*", "*_pb2.py"]
+entry-points = ["src/cli/*"]            # their exports count as public API
+ignore = ["untested", "stale-doc:docs/archive/*"]   # rule, or rule:path-glob
+fail-on = "breaking"                    # default for --fail-on
+fail-on-risk = "critical"
+depth = 4
+huge-pr = 400                           # more changed symbols than this: follow 2 links only
+
+[areas]                                 # beats the folder-based areas
+billing = ["src/payments/*", "src/invoices/*"]
+```
+
+A `CODEOWNERS` file (`.github/`, the root or `docs/`) adds the owners of changed and impacted code to
+the report.
 
 ## How it works
 

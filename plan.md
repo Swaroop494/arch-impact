@@ -49,23 +49,33 @@ Why each decision went the way it did: [research.md](research.md).
 Changed from the original plan: assertions on findings replaced golden JSON files; `--fail-on-risk`, `impact`
 and `graph` were added for parity with the competitors.
 
-## Phase 2 · GitHub Action and speed — next
+## Phase 2 · GitHub Action and speed — done
 
-- [ ] Composite action: setup-uv → `arch-impact diff --format md` → step summary → sticky comment
-      (found by `<!-- arch-impact -->`) → annotations for the top findings → upload JSON as an artifact.
-- [ ] The workflow needs `fetch-depth: 0` and permissions `contents: read`, `pull-requests: write`.
-- [ ] Fork PRs: a two-workflow template (analyse on `pull_request`, comment from `workflow_run`). Never
-      `pull_request_target` with a checkout of the PR.
-- [ ] Speed for big monorepos: cache facts by git blob SHA (actions/cache), parse in parallel, pre-filter
-      with `git grep -w`, and fall back to a module-level map on huge PRs.
-- [ ] Optional config: `[tool.arch-impact]` in pyproject or `.arch-impact.toml` with include/exclude,
-      areas, extra entry points, ignore and fail-on.
-- [ ] CODEOWNERS → "owners of impacted areas".
-- [ ] Run the tests on Python 3.11/3.12 and on Linux and macOS in CI.
-- [ ] Release v0.1: PyPI (trusted publishing) and the Marketplace.
-- [ ] Done when: a same-repo PR and a fork PR on a demo repo each end with one updated comment.
+- [x] Composite action (`action.yml`): setup-uv → `arch-impact diff` → step summary → sticky comment
+      (found by `<!-- arch-impact -->`) → annotations for the top findings → JSON and Markdown as an artifact.
+      Gates fail the step only after the comment and artifact are out.
+- [x] The action stops with a clear message on a shallow clone; the docs ask for `fetch-depth: 0` and
+      permissions `contents: read`, `pull-requests: write`.
+- [x] Fork PRs: two workflows (analyse on `pull_request` with `comment: never`; `arch-impact/comment` on
+      `workflow_run` checks the PR number from the artifact against the run's head SHA before posting).
+- [x] Speed: facts cached by git blob SHA (`--cache`, actions/cache in the action), parallel parsing from
+      300 files, and a shallower walk (2 links) on PRs with more than `huge-pr` changed symbols.
+- [x] Config: `[tool.arch-impact]` or `.arch-impact.toml` with include/exclude, areas, entry points,
+      ignore, fail-on, fail-on-risk, depth, huge-pr. Every key is validated.
+- [x] CODEOWNERS → owners of changed and impacted code, in every format.
+- [x] `arch-impact render report.json --format …`: any format from a saved report.
+- [x] CI: tests on Python 3.11/3.12 on Linux, macOS and Windows.
+- [x] Release workflow: PyPI trusted publishing on a `v*` tag.
+- [ ] To do by hand: register the trusted publisher on pypi.org, tag `v0.1.0` and `v0`, and tick
+      "Publish to Marketplace" on the release.
+- [ ] Done when: a same-repo PR and a fork PR on a demo repo each end with one updated comment. Not yet
+      checked: needs real PRs on GitHub.
 
-## Phase 3 · Interactive impact map
+Changed from the plan: no `git grep -w` pre-filter (dependents of dependents can't be found by grepping
+for the changed names, and the blob cache already removes most parse time), and huge PRs get a shallower
+walk instead of a module-level map.
+
+## Phase 3 · Interactive impact map — next
 
 - [ ] First, your direction step: research, then 4 options built on one idea from the subject. No 3D
       scene by default, since this is a dense work screen.
