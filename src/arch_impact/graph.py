@@ -25,7 +25,7 @@ class Edge:
     source: str  # the node that depends ...
     target: str  # ... on this one
     confidence: str
-    reason: str  # calls | uses | imports | handles | contains | requests
+    reason: str  # calls | uses | imports | handles | contains | requests | overrides
     line: int
 
 
@@ -46,6 +46,7 @@ class Graph:
         self.unresolved: list[tuple[str, int, str]] = []  # (file, line, import we could not follow)
         self.dependents: dict[str, list[Edge]] = defaultdict(list)
         self.scip: tuple[int, int, int] | None = None  # SCIP index: (files used, links made exact, guesses dropped)
+        self.supers: dict[str, list[str]] = {}  # class id -> ids of the classes and interfaces it extends or implements
 
     def link(self, source: str, target: str | None, confidence: str, reason: str, line: int) -> None:
         if target is None or source == target or target not in self.nodes:
@@ -86,8 +87,11 @@ def build(facts: dict[str, FileFacts], resolver: Resolver, scip_docs: dict | Non
                 methods[qualname.rsplit(".", 1)[-1]].append(nid)
         for route in f.routes:
             graph.nodes.setdefault(endpoint_id(route), Node(endpoint_id(route), "endpoint", path, route.line, False))
-    for f in facts.values():
-        Linker(graph, f, resolver, methods).run()
+    linkers = [Linker(graph, f, resolver, methods) for f in facts.values()]
+    for linker in linkers:  # every class's bases first: calls and overrides follow them across files
+        linker.resolve_supers()
+    for linker in linkers:
+        linker.run()
     patterns = [(re.compile(url_pattern(r.path)), r) for f in facts.values() for r in f.routes]
     for path, f in facts.items():
         for route in f.routes:
@@ -145,6 +149,10 @@ class Linker:
             if qualname != "<module>" and (parent == "<module>" or f.symbols.get(parent, sym).kind == "class"):
                 sure = member in ("__init__", "constructor") and parent != "<module>"
                 graph.link(node_id(f.path, parent), source, "exact" if sure else "possible", "contains", sym.line)
+                if sym.kind == "method" and not sure:  # an override depends on the method it overrides
+                    for base in graph.supers.get(node_id(f.path, parent), ()):
+                        for target, _ in self._member(base, member, "exact"):
+                            graph.link(source, target, "exact", "overrides", sym.line)
         for imp in f.imports:
             target = self.resolver.module(f.path, imp.module, f.lang) if imp.module else None
             if target is None:
@@ -154,6 +162,16 @@ class Linker:
             if not imp.alias and not imp.reexport:  # import './x', import('./x'), vi.mock('./x')
                 found = self.resolver.lookup(target, "default") if imp.name == "default" else None
                 graph.link(node_id(f.path, imp.scope), found or node_id(target, "<module>"), "exact", "imports", imp.line)
+
+    def resolve_supers(self) -> None:
+        for qualname, sym in self.f.symbols.items():
+            found = []
+            for name in sym.supers:
+                receiver, _, last = name.rpartition(".")
+                targets = self.attr(sym, receiver, last) if receiver else self.name(sym, name)
+                found += [t for t, _ in targets or () if t in self.graph.nodes and self.graph.nodes[t].kind in ("class", "type")]
+            if found:
+                self.graph.supers[node_id(self.f.path, qualname)] = found
 
     def name(self, sym: Symbol, name: str) -> list[tuple[str, str]]:
         """What a bare name used in `sym` refers to."""
@@ -196,8 +214,7 @@ class Linker:
             if cls is None:
                 return None
             if receiver == root:
-                candidate = f"{cls.qualname}.{attr}"
-                return [(node_id(f.path, candidate), "exact")] if candidate in f.symbols else None
+                return self._member(node_id(f.path, cls.qualname), attr, "exact") or None
             typ = cls.local_types.get(receiver)  # self.repo / this.repo, typed in the class
             return self._member_of_type(sym, typ, attr, depth) if typ else None
         imp = self._binding_for(receiver)
@@ -240,9 +257,15 @@ class Linker:
                 return found
         return None
 
-    def _member(self, cls_id: str | None, attr: str, confidence: str) -> list[tuple[str, str]]:
+    def _member(self, cls_id: str | None, attr: str, confidence: str, seen: tuple = ()) -> list[tuple[str, str]]:
+        """`attr` on a class, or inherited from what it extends: Sub().save() runs Base.save."""
         candidate = f"{cls_id}.{attr}" if cls_id else ""
-        return [(candidate, confidence)] if candidate in self.graph.nodes else []
+        if candidate in self.graph.nodes:
+            return [(candidate, confidence)]
+        for base in self.graph.supers.get(cls_id, ()):
+            if base not in seen and (found := self._member(base, attr, confidence, (*seen, cls_id))):
+                return found
+        return []
 
     def _binding_for(self, receiver: str):
         name = receiver

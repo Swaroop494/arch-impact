@@ -82,6 +82,7 @@ def compare(old: str, b: Symbol, new: str, a: Symbol, lang: str, moved_with_clas
         notes.append("now exported" if a.exported else "no longer exported")
     if b.decorators != a.decorators:
         notes.append("decorators changed")
+    notes += [what for what, _ in field_changes(b, a)]
     if b.text_hash == a.text_hash and not shape_changed and not notes:
         return None
     body = b.body_hash != a.body_hash
@@ -102,6 +103,20 @@ def compare(old: str, b: Symbol, new: str, a: Symbol, lang: str, moved_with_clas
         calls_added=sorted(calls_after - calls_before),
         calls_removed=sorted(calls_before - calls_after),
     )
+
+
+def field_changes(b: Symbol, a: Symbol) -> list[tuple[str, bool]]:
+    """How a model's or type's fields changed: (what, whether clients sending or reading it can break)."""
+    old, new = {p.name: p for p in b.fields}, {p.name: p for p in a.fields}
+    gone, came = [n for n in old if n not in new], [n for n in new if n not in old]
+    out = []
+    if len(gone) == len(came) == 1 and old[gone[0]].annotation == new[came[0]].annotation:
+        out.append((f"field `{gone[0]}` renamed to `{came[0]}`", True))
+        gone = came = []
+    out += [(f"field `{n}` removed", True) for n in gone]
+    out += [(f"field `{n}` added" + ("" if new[n].default else ", required"), not new[n].default) for n in came]
+    out += [(f"field `{n}` now required", True) for n in old if n in new and old[n].default and not new[n].default]
+    return out
 
 
 def relocated(old: str, b: Symbol, new: str, a: Symbol, lang: str) -> Change:

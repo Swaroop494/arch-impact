@@ -72,6 +72,26 @@ def simple_type(annotation) -> str:
     return text(node) if node.type in ("type_identifier", "nested_type_identifier", "identifier") else ""
 
 
+def supers(heritage) -> list[str]:
+    """`Base`, `mod.Base`, `I` from `extends mod.Base<T> implements I, J<K>`."""
+    out = []
+    for clause in heritage.named_children if heritage is not None else ():
+        for c in clause.named_children:
+            if c.type == "generic_type":
+                c = c.child_by_field_name("name") or c.named_children[0]
+            name = text(c) if c.type in ("type_identifier", "nested_type_identifier") else dotted(c)
+            if c.type != "type_arguments" and name != "?" and not name.endswith("()"):
+                out.append(name)
+    return out
+
+
+def property_param(node) -> Param:
+    """A field of an interface, object type or class: `email?: string` is optional, so is one with a value."""
+    optional = any(c.type == "?" for c in node.children) or node.child_by_field_name("value") is not None
+    name = node.child_by_field_name("name") or node.child_by_field_name("property")
+    return Param(text(name), "normal", optional, annotation_text(node.child_by_field_name("type")))
+
+
 def url_from_folders(folder: str) -> str:
     """Next.js app router: drop (groups) and @slots from the folder path."""
     kept = [s for s in folder.strip("/").split("/") if s and not (s.startswith("(") and s.endswith(")")) and not s.startswith("@")]
@@ -125,7 +145,7 @@ class TypeScriptExtractor(Extractor):
         if node.type in CLASSES:
             heritage = next((c for c in node.named_children if c.type == "class_heritage"), None)
             body = node.child_by_field_name("body")
-            sym = self.add(scope, name, "class", node, body, outer, exported=exported, bases=text(heritage))
+            sym = self.add(scope, name, "class", node, body, outer, exported=exported, bases=text(heritage), supers=supers(heritage))
             self.visit(heritage, sym)
             if body is not None:
                 self.visit_children(body, sym)
@@ -134,6 +154,8 @@ class TypeScriptExtractor(Extractor):
         if node.type in TYPES:
             body = node.child_by_field_name("body") or node.child_by_field_name("value")
             sym = self.add(scope, name, "type", node, body, outer, exported=exported)
+            if body is not None and body.type in ("interface_body", "object_type"):
+                sym.fields = [property_param(c) for c in body.named_children if c.type == "property_signature"]
             self.visit(node.child_by_field_name("type_parameters"), sym)
             self.visit(body, sym)
             return sym
@@ -210,6 +232,8 @@ class TypeScriptExtractor(Extractor):
             return
         if scope.kind == "class":
             self.remember_type(scope, f"this.{name}", value, annotation)
+            if not name.startswith("#") and not any(text(c) in ("static", "private", "protected") for c in node.children):
+                scope.fields.append(property_param(node))
         self.visit(annotation, scope)
         self.visit(value, scope)
 
@@ -357,6 +381,8 @@ class TypeScriptExtractor(Extractor):
             cls = self.enclosing_class(scope)  # this.repo = new Repo()
             if cls is not None:
                 self.remember_type(cls, target, right, None)
+                if right is not None and right.type == "identifier" and text(right) in scope.local_types:
+                    cls.local_types[target] = scope.local_types[text(right)]  # this.repo = repo, with `repo: Repo`
         if left is not None and left.type != "identifier":
             self.visit(left, scope)
         self.visit(right, scope)

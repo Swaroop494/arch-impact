@@ -41,6 +41,8 @@ class Symbol:
     params: list[Param] = field(default_factory=list)
     returns: str = ""
     bases: str = ""  # classes: what they extend
+    supers: list[str] = field(default_factory=list)  # classes: names of what they extend or implement (`Base`, `mod.Base`)
+    fields: list[Param] = field(default_factory=list)  # classes and types: declared fields; default = optional
     decorators: list[str] = field(default_factory=list)
     exported: bool = False
     names: dict[str, int] = field(default_factory=dict)  # bare name used -> first line
@@ -138,7 +140,7 @@ class Hit:
     hop: int  # 0 = changed itself
     confidence: str  # strength of the weakest link on its strongest path
     via: str  # the node before it on that path ("" for changed symbols)
-    reason: str  # how it depends on `via`: calls, uses, imports, handles, contains, requests
+    reason: str  # how it depends on `via`: calls, uses, imports, handles, contains, requests, overrides
     area: str
     test: bool
     updated: bool  # its file is part of this change set

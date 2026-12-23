@@ -77,7 +77,7 @@ def analyze(
     endpoint_breaks = rules.endpoint_changes(ctx)
     untested, untested_ids, code_changes = rules.untested(ctx, depth)
     stale = {f.change for f in findings}
-    findings += mismatches + endpoint_breaks + rules.affected_endpoints(ctx)
+    findings += mismatches + endpoint_breaks + rules.affected_endpoints(ctx) + rules.override_mismatches(ctx) + rules.model_changes(ctx)
     findings += rules.api_changes(ctx, checked, {f.change for f in mismatches}, stale)
     findings += rules.wide_changes(ctx) + rules.new_dependencies(ctx) + untested + rules.stale_docs(ctx) + rules.config_changes(ctx)
     findings += rules.forbidden_dependencies(ctx) + rules.new_cycles(ctx) + specs.spec_changes(ctx)

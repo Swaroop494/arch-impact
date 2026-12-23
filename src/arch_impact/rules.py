@@ -14,11 +14,11 @@ from dataclasses import dataclass, field
 from fnmatch import fnmatchcase
 from pathlib import Path
 
-from . import git
+from . import git, semdiff
 from .config import Config
 from .graph import RANK, Graph
 from .langs.base import is_test
-from .model import Change, FileFacts, Finding, Symbol, area, label, node_id, split_id
+from .model import Change, FileFacts, Finding, Param, Symbol, area, endpoint_id, label, node_id, split_id
 from .resolve import Resolver
 
 WIDE = 10  # dependents that make a change "wide"
@@ -224,6 +224,96 @@ def call_mismatches(ctx: Context) -> tuple[list[Finding], Counter]:
                     split_id(caller)[0], call.line, change=change.id, confidence=confidence, path=[change.id, caller])
         )
     return dedupe(findings), checked
+
+
+# breaking: overrides that no longer fit the method they override
+
+
+def override_fits(base: list[Param], sub: list[Param], lang: str) -> str | None:
+    """Why an override can't take every call its base method takes; None when it can, or we can't tell."""
+    rest = ("var_positional", "var_keyword")
+    if any(p.kind == "var_positional" or (lang == "python" and p.kind == "var_keyword") for p in sub):
+        return None
+    if lang == "python":
+        names, known = {p.name for p in sub}, {p.name for p in base}
+        missing = [p.name for p in base if p.kind not in rest and p.name not in names]
+        if missing:
+            return "doesn't take " + ", ".join(tick(m) for m in missing)
+        extra = [p.name for p in sub if not p.default and p.name not in known]
+    else:  # TS/JS pass arguments by position: only extra required ones matter
+        extra = [] if any(p.kind == "var_positional" for p in base) else [p.name for p in sub[len(base) :] if not p.default]
+    return "requires " + ", ".join(tick(m) for m in extra) + ", which callers of the base method don't pass" if extra else None
+
+
+def override_mismatches(ctx: Context) -> list[Finding]:
+    """Overrides whose parameters no longer fit the method they override, after either side changed."""
+    changed = {c.id for c in ctx.changes if (c.before and c.after) or c.kind == "added"}
+    out = []
+    for edge in ctx.graph.edges.values():
+        if edge.reason != "overrides" or not {edge.source, edge.target} & changed:
+            continue
+        (path, sub), (base_path, base) = split_id(edge.source), split_id(edge.target)
+        f, sym, base_sym = ctx.head[path], ctx.head[path].symbols[sub], ctx.head[base_path].symbols[base]
+        skip = 1 if f.lang == "python" and "staticmethod" not in sym.decorators else 0  # self / cls may be named differently
+        problem = override_fits(base_sym.params[skip:], sym.params[skip:], f.lang)
+        if problem:
+            message = f"{tick(sub)} overrides {tick(base)}, which takes {tick(semdiff.signature(base_sym, f.lang))}, but it {problem}"
+            which = edge.target if edge.target in changed else edge.source
+            out.append(Finding("risky" if f.lang == "javascript" else "breaking", "override-mismatch", message, path, sym.line,
+                               change=which, path=[edge.target, edge.source]))
+    return out
+
+
+# breaking: models and types that endpoints take or return lost a field or gained a required one
+
+
+def model_changes(ctx: Context) -> list[Finding]:
+    """Field changes on classes and types that route handlers use, directly or nested in another model."""
+    endpoints: dict[str, list[str]] = defaultdict(list)  # handler id -> endpoint ids
+    for path, f in ctx.head.items():
+        for r in f.routes:
+            endpoints[node_id(path, r.handler)].append(endpoint_id(r))
+    for (source, target), edge in list(ctx.graph.edges.items()):  # app.get('/x', getUser): getUser handles it too
+        if source in endpoints and ctx.graph.nodes[source].kind == "handler" and ctx.graph.nodes[target].kind == "function" and edge.confidence == "exact":
+            endpoints[target] += endpoints[source]
+    out = []
+    for c in ctx.changes:
+        if c.kind != "signature" or c.symbol_kind not in ("class", "type"):
+            continue
+        old_path, old_name = split_id(c.old_id or c.id)
+        path, name = split_id(c.id)
+        before, after = ctx.base.get(old_path), ctx.head.get(path)
+        b, a = before and before.symbols.get(old_name), after and after.symbols.get(name)
+        fields = semdiff.field_changes(b, a) if b and a else []
+        handlers = models_users(ctx, c.id, endpoints)
+        if not fields or not handlers:
+            continue
+        hit = sorted({e for h in handlers for e in endpoints[h]})
+        names = ", ".join(tick(label(e)) for e in hit[:6]) + (f" and {len(hit) - 6} more" if len(hit) > 6 else "")
+        breaks = [what for what, breaking in fields if breaking]
+        what = ", ".join(breaks or [what for what, _ in fields])
+        message = f"{tick(name)}: {what}; {names} take{'s' if len(hit) == 1 else ''} or return it"
+        out.append(Finding("breaking" if breaks else "info", "model-changed", message, c.file, c.line, change=c.id,
+                           path=[c.id, handlers[0], endpoints[handlers[0]][0]]))
+    return out
+
+
+def models_users(ctx: Context, model: str, endpoints: dict[str, list[str]]) -> list[str]:
+    """Route handlers that use `model`, or a model or type that holds it (a few levels deep)."""
+    seen, frontier, found = {model}, [model], set()
+    for _ in range(3):
+        nxt = []
+        for node in frontier:
+            for edge in ctx.graph.dependents.get(node, ()):
+                if edge.source in seen or edge.confidence == "possible":
+                    continue
+                seen.add(edge.source)
+                if edge.source in endpoints:
+                    found.add(edge.source)
+                elif ctx.graph.nodes[edge.source].kind in ("class", "type"):
+                    nxt.append(edge.source)
+        frontier = nxt
+    return sorted(found)
 
 
 # endpoints

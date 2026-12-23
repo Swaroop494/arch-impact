@@ -324,3 +324,97 @@ def test_renderers_and_cli(run, repo, tmp_path):
     assert main(["diff", "--repo", str(root), "--base", "HEAD~1", "--head", "HEAD", "--fail-on-risk", "critical", "--out", str(out)]) == 0
     assert main(["impact", "app/util.py::grand_total", "--repo", str(root), "--out", str(out)]) == 0
     assert main(["diff", "--repo", str(tmp_path / "nowhere")]) == 2
+
+
+MODELS = """from pydantic import BaseModel, Field
+
+
+class Address(BaseModel):
+    city: str
+    zip: str = ""
+
+
+class UserIn(BaseModel):
+    name: str
+    email: str = Field(...)
+    address: Address
+"""
+API = """from fastapi import FastAPI
+from app.models import UserIn
+
+app = FastAPI()
+
+
+@app.post("/users")
+def create(user: UserIn):
+    return user
+"""
+
+
+def test_removed_pydantic_field_breaks_the_endpoint_using_the_model(run):
+    before = {"app/models.py": MODELS, "app/api.py": API}
+    after = {"app/models.py": MODELS.replace("    email: str = Field(...)\n", "    nick: int = 0\n").replace('zip: str = ""', "zip: str")}
+    report = run(before, {**before, **after})
+    hits = {f.message.split(":")[0]: f for f in findings(report, "model-changed")}
+    assert hits["`UserIn`"].severity == "breaking" and "`email` removed" in hits["`UserIn`"].message
+    assert "POST /users" in hits["`UserIn`"].message and "nick" not in hits["`UserIn`"].message
+    assert hits["`Address`"].severity == "breaking" and "`zip` now required" in hits["`Address`"].message  # nested in UserIn
+    assert change(report, "UserIn").kind == "signature"
+    optional = run(before, {**before, "app/models.py": MODELS.replace("    address: Address\n", "    address: Address\n    age: int = 0\n")})
+    [info] = findings(optional, "model-changed")
+    assert info.severity == "info" and "`age` added" in info.message
+
+
+def test_removed_typescript_interface_field_breaks_the_route(run):
+    before = {
+        "src/types.ts": "export interface User {\n  id: number;\n  email: string;\n  name?: string;\n}\n",
+        "src/users.ts": "import { User } from './types';\n\nexport function getUser(req: unknown): User {\n  return { id: 1, email: 'a' };\n}\n",
+        "src/routes.ts": "import express from 'express';\nimport { getUser } from './users';\n\nconst router = express.Router();\nrouter.get('/users/:id', getUser);\n",
+    }
+    report = run(before, {**before, "src/types.ts": before["src/types.ts"].replace("  email: string;\n", "")})
+    [hit] = findings(report, "model-changed")
+    assert hit.severity == "breaking" and "`email` removed" in hit.message and "GET /users/:id" in hit.message
+
+
+def test_override_that_no_longer_fits_and_inherited_calls(run):
+    before = {
+        "shop/base.py": "class Store:\n    def save(self, item):\n        return item\n\n    def load(self, key):\n        return key\n",
+        "shop/disk.py": "from shop.base import Store\n\n\nclass DiskStore(Store):\n    def save(self, item):\n        return [item]\n",
+        "shop/use.py": "from shop.disk import DiskStore\n\n\ndef go():\n    s = DiskStore()\n    s.load(1)\n",
+        "src/base.ts": "export abstract class Store {\n  save(item: string) {\n    return item;\n  }\n}\n",
+        "src/disk.ts": "import { Store } from './base';\n\nexport class DiskStore extends Store {\n  save(item: string, opts?: object) {\n    return item;\n  }\n}\n",
+    }
+    ts_report = run(before, {**before, "src/disk.ts": before["src/disk.ts"].replace("opts?:", "opts:")})
+    [ts] = findings(ts_report, "override-mismatch")
+    assert ts.file == "src/disk.ts" and "`opts`" in ts.message
+    base = before["shop/base.py"].replace("save(self, item)", "save(self, item, force=False)").replace("load(self, key)", "load(self, key, strict)")
+    report = run(before, {**before, "shop/base.py": base})
+    [override] = findings(report, "override-mismatch")
+    assert override.severity == "breaking" and override.file == "shop/disk.py" and "`force`" in override.message
+    assert "shop/disk.py::DiskStore.save" in {h.id for h in report.impacted}
+    [call] = findings(report, "call-mismatch")  # DiskStore().load() runs Store.load
+    assert call.file == "shop/use.py" and call.confidence == "likely" and "strict" in call.message
+
+
+def test_receivers_typed_outside_init_are_likely_links(run):
+    before = {
+        "repo.py": "class Repo:\n    def get(self, key):\n        return key\n",
+        "svc.py": (
+            "from repo import Repo\n\n\nclass Service:\n    repo: Repo\n\n    def __init__(self, store: Repo):\n        self.store = store\n\n"
+            "    def setup(self):\n        self.cache = Repo()\n\n    def run(self):\n        self.repo.get(1)\n        self.store.get(2)\n        self.cache.get(3)\n"
+        ),
+        "src/repo.ts": "export class Repo {\n  find(id: number) {\n    return id;\n  }\n}\n",
+        "src/svc.ts": (
+            "import { Repo } from './repo';\n\nexport class Service {\n  constructor(repo: Repo, private other: Repo) {\n    this.r = repo;\n  }\n"
+            "  run() {\n    return this.r.find(1) + this.other.find(2);\n  }\n}\n"
+        ),
+    }
+    after = {
+        **before,
+        "repo.py": before["repo.py"].replace("(self, key)", "(self, key, timeout)"),
+        "src/repo.ts": before["src/repo.ts"].replace("find(id: number)", "find(id: number, deep: boolean)"),
+    }
+    report = run(before, after)
+    hits = findings(report, "call-mismatch")
+    assert sorted((f.file, f.line) for f in hits) == [("src/svc.ts", 8), ("src/svc.ts", 8), ("svc.py", 14), ("svc.py", 15), ("svc.py", 16)]
+    assert {f.confidence for f in hits} == {"likely"}

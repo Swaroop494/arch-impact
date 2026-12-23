@@ -95,6 +95,7 @@ class PythonExtractor(Extractor):
             bases = node.child_by_field_name("superclasses")
             sym = self.add(scope, name, "class", node, body, outer, decorators=labels, exported=public, bases=text(bases))
             if bases is not None:
+                sym.supers = [d for c in bases.named_children if (d := dotted(c)) != "?" and not d.endswith("()")]
                 self.visit(bases, sym)
         else:
             params = node.child_by_field_name("parameters")
@@ -110,6 +111,7 @@ class PythonExtractor(Extractor):
                 for part in (p.child_by_field_name("type"), p.child_by_field_name("value")):
                     if part is not None:
                         self.visit(part, sym)
+            self.visit(node.child_by_field_name("return_type"), sym)  # `-> UserOut`: the handler returns that model
         for decorator in decorators:  # a decorator's references belong to what it decorates
             self.visit_children(decorator, sym)
             self.route(decorator, sym)
@@ -205,20 +207,32 @@ class PythonExtractor(Extractor):
                 if prefix:
                     self.facts.mounts.append(Mount("", prefix, name, line(node)))
             return
-        if left.type == "identifier":
+        if left.type == "identifier" and scope.kind == "class":
+            name = text(left)  # a class attribute is also self.<name>
+            self.remember_type(scope, f"self.{name}", right, annotation)
+            if annotation is not None and not text(annotation).startswith(("ClassVar", "typing.ClassVar")):
+                required = right is None or text(right).startswith("Field(...")  # `email: str` / `Field(...)`: no default
+                scope.fields.append(Param(name, default=not required, annotation=text(annotation)))
+        elif left.type == "identifier":
             self.remember_type(scope, text(left), right)
         else:
             if left.type == "attribute" and text(left.child_by_field_name("object")) == "self":
-                cls = self.enclosing_class(scope)  # self.repo = Repo() in __init__
+                cls = self.enclosing_class(scope)  # self.repo = Repo() / = repo (a typed parameter), in any method
                 if cls is not None:
-                    self.remember_type(cls, text(left), right)
+                    self.remember_type(cls, text(left), right, annotation, scope.local_types)
             self.visit(left, scope)
         for part in (annotation, right):
             if part is not None:
                 self.visit(part, scope)
 
-    def remember_type(self, scope: Symbol, name: str, value) -> None:
-        """`x = Foo(...)`: remember that x holds a Foo, so x.method() can be followed later."""
+    def remember_type(self, scope: Symbol, name: str, value, annotation=None, known: dict | None = None) -> None:
+        """`x = Foo(...)`, `x: Foo` or `x = y` with y's type in `known`: remember that x holds a Foo, so
+        x.method() can be followed later."""
+        typ = text(annotation)
+        if typ.replace(".", "").replace("_", "").isalnum():
+            scope.local_types[name] = typ
+        elif value is not None and value.type == "identifier" and known and text(value) in known:
+            scope.local_types[name] = known[text(value)]
         if value is not None and value.type == "call":
             target = dotted(value.child_by_field_name("function"))
             if target != "?" and target.rsplit(".", 1)[-1][:1].isupper():  # classes are CapWords
