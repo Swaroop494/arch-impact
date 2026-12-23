@@ -12,6 +12,7 @@ import re
 from collections import defaultdict
 from dataclasses import dataclass
 
+from . import scip
 from .model import Call, FileFacts, Symbol, endpoint_id, node_id, split_id
 from .resolve import Resolver
 
@@ -44,6 +45,7 @@ class Graph:
         self.calls: list[tuple[str, Call, str, str]] = []  # (caller id, call, callee id, confidence)
         self.unresolved: list[tuple[str, int, str]] = []  # (file, line, import we could not follow)
         self.dependents: dict[str, list[Edge]] = defaultdict(list)
+        self.scip: tuple[int, int, int] | None = None  # SCIP index: (files used, links made exact, guesses dropped)
 
     def link(self, source: str, target: str | None, confidence: str, reason: str, line: int) -> None:
         if target is None or source == target or target not in self.nodes:
@@ -73,7 +75,7 @@ class Graph:
         return best
 
 
-def build(facts: dict[str, FileFacts], resolver: Resolver) -> Graph:
+def build(facts: dict[str, FileFacts], resolver: Resolver, scip_docs: dict | None = None) -> Graph:
     graph = Graph()
     methods: dict[str, list[str]] = defaultdict(list)  # method name -> ids, for calls on unknown objects
     for path, f in facts.items():
@@ -95,6 +97,8 @@ def build(facts: dict[str, FileFacts], resolver: Resolver) -> Graph:
                 for pattern, route in patterns:
                     if route.method in (method, "ANY") and pattern.match(url.split("?")[0]):
                         graph.link(node_id(path, qualname), endpoint_id(route), "likely", "requests", line)
+    if scip_docs is not None:
+        graph.scip = scip.apply(graph, facts, scip_docs)
     for edge in graph.edges.values():
         graph.dependents[edge.target].append(edge)
     return graph

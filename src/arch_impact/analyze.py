@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections import Counter, defaultdict
 from pathlib import Path, PurePosixPath
 
-from . import git, model, owners, rules, semdiff, specs
+from . import git, model, owners, rules, scip, semdiff, specs
 from .cache import FactCache
 from .config import Config, load
 from .graph import RANK, Graph, build
@@ -33,7 +33,7 @@ def setup(root: Path, config: Config | None) -> Config:
 
 def analyze(
     repo: str = ".", base: str | None = None, head: str | None = None, depth: int | None = None, include_possible: bool = False,
-    config: Config | None = None, cache_dir: str | None = None,
+    config: Config | None = None, cache_dir: str | None = None, scip_path: str | None = None,
 ) -> Report:
     root = git.toplevel(repo)
     config = setup(root, config)
@@ -56,7 +56,8 @@ def analyze(
     rb = Resolver(set(base_files), unchanged | base_facts, git.read_files(root, merge_base, [p for p in base_files if is_config(p)]))
     head_facts = prefixed(head_facts, rh)
     base_facts = {p: f for p, f in prefixed(unchanged | base_facts, rb).items() if p in base_facts}
-    graph = build(head_facts, rh)
+    scip_docs, scip_note = load_scip(root, scip_path or config.scip)
+    graph = build(head_facts, rh, scip_docs)
 
     pairs = [
         (status, old, new, base_facts.get(old) if status != "A" else None, head_facts.get(new) if status != "D" else None)
@@ -98,7 +99,8 @@ def analyze(
         areas=area_list(hits, changes),
         tests=sorted({h.file for h in hits if h.test and h.hop > 0}),
         languages=dict(Counter(FAMILY.get(f.lang, f.lang) for f in head_facts.values())),
-        warnings=warnings(changed, head_facts, graph) + ([f"{len(seeds)} changed symbols: impact followed for 2 links only"] if huge else []),
+        warnings=warnings(changed, head_facts, graph) + ([f"{len(seeds)} changed symbols: impact followed for 2 links only"] if huge else [])
+        + [n for n in (scip_note, scip_summary(graph)) if n],
         stats={
             "files_changed": len(changed),
             "code_files_changed": sum(1 for p in pairs if p[3] is not None or p[4] is not None),
@@ -118,6 +120,26 @@ def analyze(
             area,
         ),
     )
+
+
+def load_scip(root: Path, path: str | None) -> tuple[dict | None, str]:
+    """The SCIP index's documents: `path` (relative to the root), else index.scip at the root when present."""
+    target = root / (path or "index.scip")
+    if not path and not target.is_file():
+        return None, ""
+    try:
+        return scip.read(target), ""
+    except (OSError, ValueError) as error:
+        return None, f"SCIP index {path or 'index.scip'} not used: {error}"
+
+
+def scip_summary(graph: Graph) -> str:
+    if graph.scip is None:
+        return ""
+    files, made, dropped = graph.scip
+    if not files:
+        return "SCIP index not used: none of its files are in the tree (stale index?)"
+    return f"SCIP index used for {files} file(s): {made} link(s) made exact, {dropped} name-only guess(es) dropped"
 
 
 def make_hits(reached: dict, graph: Graph, changed_new: set[str]) -> list[Hit]:
@@ -166,7 +188,7 @@ def warnings(changed: list, facts: dict[str, FileFacts], graph: Graph) -> list[s
     return out
 
 
-def working_tree_graph(repo: str, cache_dir: str | None = None) -> Graph:
+def working_tree_graph(repo: str, cache_dir: str | None = None, scip_path: str | None = None) -> Graph:
     root = git.toplevel(repo)
     config = setup(root, None)
     files = [p for p in git.list_files(root, None) if config.wanted(p)]
@@ -174,12 +196,14 @@ def working_tree_graph(repo: str, cache_dir: str | None = None) -> Graph:
     facts = parse(root, None, files, set(), cache)
     cache.save()
     resolver = Resolver(set(files), facts, git.read_files(root, None, [p for p in files if is_config(p)]))
-    return build(prefixed(facts, resolver), resolver)
+    return build(prefixed(facts, resolver), resolver, load_scip(root, scip_path or config.scip)[0])
 
 
-def impact_of(repo: str, target: str, depth: int = 4, include_possible: bool = False, cache_dir: str | None = None) -> tuple[list[Hit], list[str]]:
+def impact_of(
+    repo: str, target: str, depth: int = 4, include_possible: bool = False, cache_dir: str | None = None, scip_path: str | None = None,
+) -> tuple[list[Hit], list[str]]:
     """What depends on a file, or on one symbol (`path::Name`), in the working tree. No diff involved."""
-    graph = working_tree_graph(repo, cache_dir)
+    graph = working_tree_graph(repo, cache_dir, scip_path)
     path, _, name = target.replace("\\", "/").partition("::")
     seeds = [f"{path}::{name}"] if name else [n for n in graph.nodes if split_id(n)[0] == path and n != f"{path}::<module>"]
     reached = graph.walk(seeds, depth, include_possible)

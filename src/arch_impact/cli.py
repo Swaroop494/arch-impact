@@ -49,11 +49,13 @@ def main(argv: list[str] | None = None) -> int:
         sub.add_argument("--repo", default=".", help="path inside the git repository (default: .)")
         sub.add_argument("--out", help="write to this file instead of stdout")
         sub.add_argument("--cache", default=os.environ.get("ARCH_IMPACT_CACHE"), help="folder to cache parsed files in (env: ARCH_IMPACT_CACHE)")
+        sub.add_argument("--scip", help="SCIP index for exact links (default: index.scip at the repo root, when present)")
     for sub in (diff, impact):
         sub.add_argument("--depth", type=int, help="how many links to follow from the change (default: 4)")
         sub.add_argument("--all", action="store_true", help="also follow links matched by method name only")
 
     args = parser.parse_args(argv)
+    scip = os.path.abspath(args.scip) if getattr(args, "scip", None) else None
     try:
         if args.command == "render":
             try:
@@ -65,7 +67,7 @@ def main(argv: list[str] | None = None) -> int:
             return 0
         if args.command == "diff":
             config = load(git.toplevel(args.repo))
-            report = analyze(args.repo, args.base, args.head, args.depth, args.all, config, args.cache)
+            report = analyze(args.repo, args.base, args.head, args.depth, args.all, config, args.cache, scip)
             write(render(report, args.format), args.out)
             severities = {f.severity for f in report.findings}
             fail_on, fail_on_risk = args.fail_on or config.fail_on or "never", args.fail_on_risk or config.fail_on_risk
@@ -73,13 +75,13 @@ def main(argv: list[str] | None = None) -> int:
             too_risky = fail_on_risk is not None and LEVELS.index(report.risk["level"]) >= LEVELS.index(fail_on_risk)
             return 1 if severities & failing or too_risky else 0
         if args.command == "impact":
-            hits, seeds = impact_of(args.repo, args.target, args.depth or load(git.toplevel(args.repo)).depth or 4, args.all, args.cache)
+            hits, seeds = impact_of(args.repo, args.target, args.depth or load(git.toplevel(args.repo)).depth or 4, args.all, args.cache, scip)
             if not seeds:
                 print(f"arch-impact: nothing found at {args.target!r}; use a repo-relative path, optionally with ::Name", file=sys.stderr)
                 return 2
             write(json.dumps([asdict(h) for h in hits], indent=2) if args.format == "json" else impact_text(hits), args.out)
             return 0
-        g = working_tree_graph(args.repo, args.cache)
+        g = working_tree_graph(args.repo, args.cache, scip)
         write(json.dumps({"nodes": [asdict(n) for n in g.nodes.values()], "edges": [asdict(e) for e in g.edges.values()]}, indent=2), args.out)
         return 0
     except (git.GitError, ConfigError) as error:

@@ -31,6 +31,7 @@ class Config:
     huge_pr: int = 400  # changed symbols above which the walk is cut to 2 hops
     forbid: list[tuple[str, str]] = field(default_factory=list)  # (from area glob, to area glob) imports must not cross
     spec_tools: bool = True  # run oasdiff / buf / graphql-inspector on changed spec files when installed
+    scip: str | None = None  # SCIP index, relative to the repo root (default: index.scip when present)
 
     def wanted(self, path: str) -> bool:
         if self.include and not any(fnmatchcase(path, g) for g in self.include):
@@ -86,6 +87,10 @@ def parse(table: dict, where: str) -> Config:
             if not isinstance(value, bool):
                 raise ConfigError(f"{where}: {key} must be true or false")
             cfg.spec_tools = value
+        elif name == "scip":
+            if not isinstance(value, str) or not value or Path(value).is_absolute() or ".." in Path(value).parts:
+                raise ConfigError(f"{where}: {key} must be a path inside the repository")
+            cfg.scip = value
         elif name in ("depth", "huge_pr"):
             if not isinstance(value, int) or isinstance(value, bool) or value < 1:
                 raise ConfigError(f"{where}: {key} must be a whole number above 0")

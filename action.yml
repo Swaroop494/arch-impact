@@ -26,6 +26,9 @@ inputs:
   cache:
     description: Cache parsed files between runs with actions/cache. true or false.
     default: "true"
+  scip:
+    description: SCIP index for exact links, relative to the repo root. Default index.scip when the repo has one.
+    default: ""
   python-version:
     description: Python to run arch-impact with.
     default: "3.12"
@@ -82,6 +85,7 @@ runs:
         USE_CACHE: ${{ inputs.cache }}
         PY: ${{ inputs.python-version }}
         EXTRA_ARGS: ${{ inputs.args }}
+        SCIP: ${{ inputs.scip }}
         PR_NUMBER: ${{ github.event.pull_request.number }}
       run: |
         set -u
@@ -104,6 +108,7 @@ runs:
         [ "$FAIL_ON" != "never" ] && args+=(--fail-on "$FAIL_ON")
         [ -n "$FAIL_ON_RISK" ] && args+=(--fail-on-risk "$FAIL_ON_RISK")
         [ "$USE_CACHE" = "true" ] && args+=(--cache "$RUNNER_TEMP/arch-impact-cache")
+        [ -n "$SCIP" ] && args+=(--scip "$SCIP")
         # EXTRA_ARGS is split on spaces on purpose: it holds several flags
         # shellcheck disable=SC2206
         args+=($EXTRA_ARGS)
