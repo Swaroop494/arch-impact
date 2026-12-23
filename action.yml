@@ -115,6 +115,7 @@ runs:
         if [ "$gate" -ge 2 ]; then exit "$gate"; fi
 
         "$tool" render "$out/report.json" --format md --out "$out/report.md"
+        "$tool" render "$out/report.json" --format html --out "$out/impact-map.html"
         cat "$out/report.md" >> "$GITHUB_STEP_SUMMARY"
         if [ "$ANNOTATE" = "true" ]; then "$tool" render "$out/report.json" --format annotations; fi
         printf '%s' "$PR_NUMBER" > "$out/pr-number.txt"
