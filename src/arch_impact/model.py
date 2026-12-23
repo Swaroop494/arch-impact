@@ -7,9 +7,11 @@ The report types (Change, Finding, Hit, Report) are what renderers and the JSON 
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from fnmatch import fnmatchcase
 
 CONFIDENCE = ("exact", "likely", "possible")  # strongest first
 SCHEMA_VERSION = 1
+AREAS: list[tuple[str, str]] = []  # (area, glob) from the config; analyze() sets it for each run
 
 
 @dataclass
@@ -144,6 +146,19 @@ class Report:
     languages: dict[str, int]
     warnings: list[str]
     stats: dict
+    owners: list[dict] = field(default_factory=list)  # CODEOWNERS of changed and impacted files
+
+
+def report_from_dict(data: dict) -> Report:
+    """A Report back from its JSON form, e.g. to render a saved report in another format."""
+    if data.get("schema_version") != SCHEMA_VERSION:
+        raise ValueError(f"unsupported report schema {data.get('schema_version')!r}; expected {SCHEMA_VERSION}")
+    return Report(**{
+        **data,
+        "changes": [Change(**c) for c in data["changes"]],
+        "findings": [Finding(**f) for f in data["findings"]],
+        "impacted": [Hit(**h) for h in data["impacted"]],
+    })
 
 
 def node_id(path: str, qualname: str) -> str:
@@ -166,8 +181,11 @@ def label(nid: str) -> str:
 
 
 def area(path: str) -> str:
-    """The part of the codebase a file belongs to: its first two folders, ignoring a leading src/."""
-    # shortcut: folder-based areas; workspace packages or a config mapping would be more accurate.
+    """The part of the codebase a file belongs to: the first configured area whose glob matches, else its
+    first two folders, ignoring a leading src/."""
+    for name, glob in AREAS:
+        if fnmatchcase(path, glob):
+            return name
     parts = path.split("/")[:-1]
     if parts and parts[0] == "src":
         parts = parts[1:]

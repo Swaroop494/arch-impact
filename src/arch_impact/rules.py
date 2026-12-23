@@ -14,6 +14,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from . import git
+from .config import Config
 from .graph import RANK, Graph
 from .langs.base import is_test
 from .model import Change, FileFacts, Finding, Symbol, area, label, node_id, split_id
@@ -45,6 +46,7 @@ class Context:
     graph: Graph
     changes: list[Change]
     changed: list[tuple[str, str, str]]  # (status, old path, new path)
+    config: Config = field(default_factory=Config)
     reached: dict[str, tuple] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
@@ -289,6 +291,8 @@ def public_api(ctx: Context, path: str, facts: FileFacts | None) -> bool:
     JS/TS: files of a package.json that isn't `"private": true`, except framework route files and tests."""
     if is_test(path):
         return False
+    if ctx.config.entry_point(path):
+        return True
     if path.endswith(".py"):
         return path.endswith("__init__.py") or (facts is not None and "__all__" in facts.symbols)
     if re.search(r"(^|/)(app|pages)/", path):

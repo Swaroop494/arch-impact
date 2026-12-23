@@ -5,9 +5,11 @@ from __future__ import annotations
 from collections import Counter, defaultdict
 from pathlib import Path, PurePosixPath
 
-from . import git, rules, semdiff
+from . import git, model, owners, rules, semdiff
+from .cache import FactCache
+from .config import Config, load
 from .graph import RANK, Graph, build
-from .langs import FAMILY, extract, language_of
+from .langs import FAMILY, language_of
 from .langs.base import is_test
 from .model import SCHEMA_VERSION, FileFacts, Hit, Report, area, label, split_id
 from .resolve import Resolver, is_config
@@ -19,29 +21,35 @@ UNSUPPORTED_CODE = {
 SEVERITY_ORDER = {"breaking": 0, "risky": 1, "info": 2}
 
 
-def parse(root: Path, rev: str | None, paths: list[str], hashed: set[str]) -> dict[str, FileFacts]:
-    code = [p for p in paths if language_of(p)]
-    sources = git.read_files(root, rev, code)
-    out = {}
-    for path in code:
-        if path in sources:
-            facts = extract(path, sources[path], hashes=path in hashed)
-            if facts is not None:
-                out[path] = facts
-    return out
+def parse(root: Path, rev: str | None, paths: list[str], hashed: set[str], cache: FactCache) -> dict[str, FileFacts]:
+    return cache.parse(git.read_files(root, rev, [p for p in paths if language_of(p)]), hashed)
 
 
-def analyze(repo: str = ".", base: str | None = None, head: str | None = None, depth: int = 4, include_possible: bool = False) -> Report:
+def setup(root: Path, config: Config | None) -> Config:
+    config = config or load(root)
+    model.AREAS[:] = [(name, glob) for name, globs in config.areas.items() for glob in globs]
+    return config
+
+
+def analyze(
+    repo: str = ".", base: str | None = None, head: str | None = None, depth: int | None = None, include_possible: bool = False,
+    config: Config | None = None, cache_dir: str | None = None,
+) -> Report:
     root = git.toplevel(repo)
+    config = setup(root, config)
+    depth = depth or config.depth or 4
     base_ref = base or git.default_base(root)
     merge_base = git.merge_base(root, base_ref, head)
-    changed = git.changed_files(root, merge_base, head)
-    head_files, base_files = git.list_files(root, head), git.list_files(root, merge_base)
+    changed = [c for c in git.changed_files(root, merge_base, head) if config.wanted(c[2]) or config.wanted(c[1])]
+    head_files = [p for p in git.list_files(root, head) if config.wanted(p)]
+    base_files = [p for p in git.list_files(root, merge_base) if config.wanted(p)]
     changed_new = {new for status, _, new in changed if status != "D"}
 
-    head_facts = parse(root, head, head_files, changed_new)
+    cache = FactCache(cache_dir)
+    head_facts = parse(root, head, head_files, changed_new, cache)
     old_code = [old for status, old, _ in changed if status != "A"]
-    base_facts = parse(root, merge_base, old_code, set(old_code))
+    base_facts = parse(root, merge_base, old_code, set(old_code), cache)
+    cache.save()
 
     rh = Resolver(set(head_files), head_facts, git.read_files(root, head, [p for p in head_files if is_config(p)]))
     unchanged = {p: f for p, f in head_facts.items() if p not in changed_new}
@@ -53,11 +61,14 @@ def analyze(repo: str = ".", base: str | None = None, head: str | None = None, d
         for status, old, new in changed
     ]
     changes = semdiff.diff([p for p in pairs if p[3] is not None or p[4] is not None])
-    ctx = rules.Context(root, head, head_facts, base_facts, rh, rb, graph, changes, changed)
+    ctx = rules.Context(root, head, head_facts, base_facts, rh, rb, graph, changes, changed, config)
 
     findings, broken = rules.stale_references(ctx)
     # edits to tests can't break production code: they stay in the diff but don't start the walk
     seeds = [c.id for c in changes if c.kind not in ("removed", "formatting") and not is_test(c.file)] + broken
+    huge = len(seeds) > config.huge_pr and depth > 2
+    if huge:  # shortcut: a huge PR gets a shallower walk, not a module-level map; enough to keep it fast and readable
+        depth = 2
     ctx.reached = graph.walk(seeds, depth, include_possible)
     mismatches, checked = rules.call_mismatches(ctx)
     endpoint_breaks = rules.endpoint_changes(ctx)
@@ -66,6 +77,7 @@ def analyze(repo: str = ".", base: str | None = None, head: str | None = None, d
     findings += mismatches + endpoint_breaks + rules.affected_endpoints(ctx)
     findings += rules.api_changes(ctx, checked, {f.change for f in mismatches}, stale)
     findings += rules.wide_changes(ctx) + rules.new_dependencies(ctx) + untested + rules.stale_docs(ctx) + rules.config_changes(ctx)
+    findings = [f for f in findings if not config.ignored(f.rule, f.file)]
     findings.sort(key=lambda f: (SEVERITY_ORDER[f.severity], f.rule, f.file, f.line))
 
     lines = git.lines_changed(root, merge_base, head)
@@ -83,7 +95,7 @@ def analyze(repo: str = ".", base: str | None = None, head: str | None = None, d
         areas=area_list(hits, changes),
         tests=sorted({h.file for h in hits if h.test and h.hop > 0}),
         languages=dict(Counter(FAMILY[f.lang] for f in head_facts.values())),
-        warnings=warnings(changed, head_facts, graph),
+        warnings=warnings(changed, head_facts, graph) + ([f"{len(seeds)} changed symbols: impact followed for 2 links only"] if huge else []),
         stats={
             "files_changed": len(changed),
             "code_files_changed": sum(1 for p in pairs if p[3] is not None or p[4] is not None),
@@ -96,6 +108,12 @@ def analyze(repo: str = ".", base: str | None = None, head: str | None = None, d
             "files_with_syntax_errors": sum(f.error for f in head_facts.values()),
             "untested": untested_ids,
         },
+        owners=owners.summary(
+            owners.load(root, head),
+            changed_new | {old for status, old, _ in changed if status == "D"},
+            {h.file for h in hits if h.hop > 0 and h.kind != "endpoint"},
+            area,
+        ),
     )
 
 
@@ -145,16 +163,19 @@ def warnings(changed: list, facts: dict[str, FileFacts], graph: Graph) -> list[s
     return out
 
 
-def working_tree_graph(repo: str) -> Graph:
+def working_tree_graph(repo: str, cache_dir: str | None = None) -> Graph:
     root = git.toplevel(repo)
-    files = git.list_files(root, None)
-    facts = parse(root, None, files, set())
+    config = setup(root, None)
+    files = [p for p in git.list_files(root, None) if config.wanted(p)]
+    cache = FactCache(cache_dir)
+    facts = parse(root, None, files, set(), cache)
+    cache.save()
     return build(facts, Resolver(set(files), facts, git.read_files(root, None, [p for p in files if is_config(p)])))
 
 
-def impact_of(repo: str, target: str, depth: int = 4, include_possible: bool = False) -> tuple[list[Hit], list[str]]:
+def impact_of(repo: str, target: str, depth: int = 4, include_possible: bool = False, cache_dir: str | None = None) -> tuple[list[Hit], list[str]]:
     """What depends on a file, or on one symbol (`path::Name`), in the working tree. No diff involved."""
-    graph = working_tree_graph(repo)
+    graph = working_tree_graph(repo, cache_dir)
     path, _, name = target.replace("\\", "/").partition("::")
     seeds = [f"{path}::{name}"] if name else [n for n in graph.nodes if split_id(n)[0] == path and n != f"{path}::<module>"]
     reached = graph.walk(seeds, depth, include_possible)
