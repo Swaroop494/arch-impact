@@ -115,6 +115,7 @@ fail-on-risk = "critical"
 depth = 4
 huge-pr = 400                           # more changed symbols than this: follow 2 links only
 forbid = ["ui -> db", "billing -> internal*"]   # area globs: a new import across one is breaking
+scip = "index.scip"                     # precise mode (default: index.scip at the root, if any)
 spec-tools = true                       # oasdiff, buf, graphql-inspector on changed specs, if installed
 
 [areas]                                 # beats the folder-based areas

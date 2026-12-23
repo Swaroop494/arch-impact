@@ -112,7 +112,9 @@ walk instead of a module-level map.
 - [x] Go and Java adapters (symbols, imports via go.mod and source roots, calls, net/http and Spring
       routes). Vue and Svelte script blocks. tree-sitter-language-pack for the long tail, as the optional
       `arch-impact[all-languages]` extra (symbols only, no imports).
-- [ ] A precise mode that reads SCIP indexes when the repo has them.
+- [x] A precise mode that reads SCIP indexes when the repo has them: `--scip PATH`, config `scip`, action
+      input `scip`, or `index.scip` at the root. Confirmed links become exact, unbacked name-only guesses
+      are dropped. No new dependency: a small protobuf reader.
 - [ ] A GitHub App, only if installing org-wide with zero config matters.
 
 ## Quality bar (kept from the plan)
