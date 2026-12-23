@@ -3,7 +3,9 @@
 Python: relative imports, source roots (repo root, src/, the parent of each top-level package),
 package __init__ re-exports, and sibling modules of scripts.
 TypeScript / JavaScript: relative paths, index files, `.js` written for `.ts`, tsconfig `paths` and
-`baseUrl` (nearest tsconfig, following relative `extends`), and packages of the same monorepo.
+`baseUrl` (nearest tsconfig, following `extends` to files or packages in the repo, and its project
+`references`), `outDir` mapped back to `rootDir`, and packages of the same monorepo with their
+package.json `exports` and `imports` maps.
 """
 
 from __future__ import annotations
@@ -19,6 +21,7 @@ ASSET = re.compile(
     r"\.(css|scss|sass|less|styl|svg|png|jpe?g|gif|webp|avif|ico|bmp|json|md|mdx|html?|txt|ya?ml|woff2?|ttf|otf|eot"
     r"|mp[34]|wav|webm|wasm|glsl|vert|frag)(\?.*)?$"
 )
+CONDITIONS = ("types", "import", "module", "default", "require")  # package.json export conditions, most wanted first
 CONFIG = re.compile(r"(^|/)(tsconfig[^/]*\.json|jsconfig[^/]*\.json|package\.json)$")
 
 
@@ -47,6 +50,27 @@ def match_pattern(pattern: str, spec: str) -> str | None:
     if spec.startswith(prefix) and spec.endswith(suffix) and len(spec) >= len(prefix) + len(suffix):
         return spec[len(prefix) : len(spec) - len(suffix)]
     return None
+
+
+def ancestors(folder: str):
+    """The folder, then each folder above it, ending with the repo root ""."""
+    while True:
+        yield folder
+        if not folder:
+            return
+        folder = posixpath.dirname(folder)
+
+
+def export_targets(value) -> list[str]:
+    """The paths a package.json `exports`/`imports` entry can point to, best condition first."""
+    if isinstance(value, str):
+        return [value]
+    if isinstance(value, list):
+        return [t for v in value for t in export_targets(v)]
+    if isinstance(value, dict):
+        keys = sorted(value, key=lambda k: CONDITIONS.index(k) if k in CONDITIONS else len(CONDITIONS))
+        return [t for k in keys for t in export_targets(value[k])]
+    return []
 
 
 def python_modules(files: set[str]) -> dict[str, str]:
@@ -81,12 +105,13 @@ class Resolver:
         self.files, self.facts = files, facts
         self.py_index = python_modules(files)
         self.json = {path: parse_jsonc(data) for path, data in configs.items()}
-        self.tsconfigs = self._tsconfigs()
         self.packages = {
             cfg["name"]: posixpath.dirname(path)
             for path, cfg in self.json.items()
             if path.endswith("package.json") and isinstance(cfg.get("name"), str)
         }
+        self.out_dirs: dict[str, str] = {}
+        self.tsconfigs = self._tsconfigs()
         self._modules: dict[tuple, str | None] = {}
         self._lookups: dict[tuple[str, str], str | None] = {}
 
@@ -104,6 +129,8 @@ class Resolver:
             return lang == "python" or not ASSET.search(spec)
         if lang == "python" or ASSET.search(spec):
             return False
+        if spec.startswith("#"):  # package.json `imports`
+            return True
         config = self._tsconfig_for(importer)
         return config is not None and any(match_pattern(p, spec) is not None for p in config[1])
 
@@ -133,9 +160,12 @@ class Resolver:
             return None
         if spec.startswith("."):
             return self._script_file(posixpath.join(posixpath.dirname(importer), spec))
+        if spec.startswith("#"):  # package.json `imports` of the importer's own package
+            folder = next(f for f in ancestors(posixpath.dirname(importer)) if posixpath.join(f, "package.json") in self.json or not f)
+            return self._package_map(folder, self.json.get(posixpath.join(folder, "package.json"), {}).get("imports"), spec)
         config = self._tsconfig_for(importer)
-        if config is not None:
-            base_dir, paths, has_base_url = config
+        # the importer's own tsconfig first, then the projects it references
+        for base_dir, paths, has_base_url, _ in [config] + [self.tsconfigs[r] for r in config[3] if r in self.tsconfigs] if config else ():
             for pattern, targets in paths.items():
                 star = match_pattern(pattern, spec)
                 for target in targets if star is not None and isinstance(targets, list) else ():
@@ -149,9 +179,31 @@ class Resolver:
         for name, folder in self.packages.items():  # another package of this monorepo
             if spec == name or spec.startswith(name + "/"):
                 rest = spec[len(name) + 1 :]
-                found = self._script_file(posixpath.join(folder, rest)) if rest else self._package_entry(folder)
+                exports = self.json.get(posixpath.join(folder, "package.json"), {}).get("exports")
+                found = self._package_map(folder, exports, "./" + rest if rest else ".")
+                found = found or (self._script_file(posixpath.join(folder, rest)) if rest else self._package_entry(folder))
                 if found:
                     return found
+        return None
+
+    def _package_map(self, folder: str, mapping, key: str) -> str | None:
+        """Follow a package.json `exports` (key "." or "./sub") or `imports` (key "#sub") map."""
+        if isinstance(mapping, (str, list)) or (isinstance(mapping, dict) and not any(k.startswith((".", "#")) for k in mapping)):
+            mapping = {".": mapping}  # sugar for the main entry alone
+        if not isinstance(mapping, dict):
+            return None
+        hits = [(k, star) for k in mapping if (star := match_pattern(k, key)) is not None]
+        if not hits:
+            return None
+        pattern, star = max(hits, key=lambda h: ("*" not in h[0], len(h[0].split("*")[0])))  # exact, then longest prefix
+        for target in export_targets(mapping[pattern]):
+            target = target.replace("*", star)
+            if not target.startswith("."):  # only `imports` may point to another package; exports doing so could loop
+                found = self._script(posixpath.join(folder, "package.json"), target) if key.startswith("#") and not target.startswith("#") else None
+            else:  # a `.d.ts` stands for the `.ts` next to it, or the source under rootDir
+                found = self._script_file(posixpath.join(folder, target.removesuffix(".d.ts")))
+            if found:
+                return found
         return None
 
     def _script_file(self, base: str) -> str | None:
@@ -167,6 +219,9 @@ class Resolver:
             candidate = posixpath.normpath(candidate)
             if candidate in self.files:
                 return candidate
+        for out_dir, root_dir in self.out_dirs.items():  # built output of a TS project: read its source instead
+            if base.startswith(out_dir + "/"):
+                return self._script_file(posixpath.join(root_dir, base[len(out_dir) + 1 :]))
         return None
 
     def _package_entry(self, folder: str) -> str | None:
@@ -181,8 +236,8 @@ class Resolver:
                     return found
         return self._script_file(posixpath.join(folder, "src/index")) or self._script_file(posixpath.join(folder, "index"))
 
-    def _tsconfigs(self) -> dict[str, tuple[str, dict, bool]]:
-        """folder -> (folder `paths` are relative to, paths, whether baseUrl is set), per tsconfig/jsconfig."""
+    def _tsconfigs(self) -> dict[str, tuple[str, dict, bool, list[str]]]:
+        """folder -> (folder `paths` are relative to, paths, whether baseUrl is set, referenced project folders)."""
         out = {}
         for path in sorted(self.json):
             if posixpath.basename(path) not in ("tsconfig.json", "jsconfig.json"):
@@ -192,30 +247,56 @@ class Resolver:
             base_url = options.get("baseUrl")
             base_dir = posixpath.normpath(posixpath.join(folder, base_url)) if isinstance(base_url, str) else folder
             paths = options.get("paths") if isinstance(options.get("paths"), dict) else {}
-            # shortcut: `paths` inherited through `extends` are taken relative to the child config.
-            out.setdefault(folder, ("" if base_dir == "." else base_dir, paths, isinstance(base_url, str)))
+            refs = self.json[path].get("references")
+            refs = [r["path"] for r in refs if isinstance(r, dict) and isinstance(r.get("path"), str)] if isinstance(refs, list) else []
+            refs = [posixpath.normpath(posixpath.join(folder, r)) for r in refs]  # a folder, or a config file in it
+            refs = [posixpath.dirname(r) if r.endswith(".json") else "" if r == "." else r for r in refs]
+            # shortcut: `paths` and dirs inherited through `extends` are taken relative to the child config.
+            out.setdefault(folder, ("" if base_dir == "." else base_dir, paths, isinstance(base_url, str), refs))
+            out_dir, root_dir = options.get("outDir"), options.get("rootDir", ".")
+            if isinstance(out_dir, str) and isinstance(root_dir, str):
+                out_dir, root_dir = (posixpath.normpath(posixpath.join(folder, d)) for d in (out_dir, root_dir))
+                root_dir = "" if root_dir == "." else root_dir
+                if out_dir != "." and not (root_dir + "/").startswith(out_dir + "/"):  # a rootDir inside outDir would loop
+                    self.out_dirs.setdefault(out_dir, root_dir)
         return out
 
     def _compiler_options(self, path: str, depth: int) -> dict:
         cfg = self.json.get(path, {})
         options: dict = {}
-        parent = cfg.get("extends")
-        if isinstance(parent, str) and parent.startswith(".") and depth < 5:  # packages in node_modules are skipped
-            parent_path = posixpath.normpath(posixpath.join(posixpath.dirname(path), parent))
-            options.update(self._compiler_options(parent_path if parent_path.endswith(".json") else parent_path + ".json", depth + 1))
+        parents = cfg.get("extends")
+        for parent in (parents if isinstance(parents, list) else [parents]) if depth < 5 else []:
+            parent_path = self._extends_path(posixpath.dirname(path), parent) if isinstance(parent, str) else None
+            if parent_path:  # later entries of an `extends` array win
+                options.update(self._compiler_options(parent_path, depth + 1))
         own = cfg.get("compilerOptions")
         if isinstance(own, dict):
             options.update(own)
         return options
 
+    def _extends_path(self, folder: str, spec: str) -> str | None:
+        """The config file an `extends` entry names, if the repo holds it (node_modules is rarely committed)."""
+        if spec.startswith("."):
+            path = posixpath.normpath(posixpath.join(folder, spec))
+            candidates = [path, path + ".json"]
+        else:
+            parts = spec.split("/")
+            n = 2 if spec.startswith("@") else 1
+            name, sub = "/".join(parts[:n]), "/".join(parts[n:])
+            dirs = [posixpath.join(f, "node_modules", name) for f in ancestors(folder)]
+            dirs += [self.packages[name]] if name in self.packages else []  # a workspace package of this repo
+            candidates = []
+            for d in dirs:
+                if sub:
+                    candidates += [posixpath.join(d, sub), posixpath.join(d, sub) + ".json", posixpath.join(d, sub, "tsconfig.json")]
+                else:
+                    field = self.json.get(posixpath.join(d, "package.json"), {}).get("tsconfig")
+                    candidates += [posixpath.normpath(posixpath.join(d, field))] if isinstance(field, str) else []
+                    candidates.append(posixpath.join(d, "tsconfig.json"))
+        return next((c for c in candidates if c in self.json), None)
+
     def _tsconfig_for(self, importer: str):
-        folder = posixpath.dirname(importer)
-        while True:
-            if folder in self.tsconfigs:
-                return self.tsconfigs[folder]
-            if not folder:
-                return None
-            folder = posixpath.dirname(folder)
+        return next((self.tsconfigs[f] for f in ancestors(posixpath.dirname(importer)) if f in self.tsconfigs), None)
 
     # name inside a module -> node id
 

@@ -51,6 +51,51 @@ def test_jsonc_and_tsconfig_paths():
     assert resolver.module("src/app.ts", "./styles.css", "typescript") is None
 
 
+def test_tsconfig_extends_from_packages_and_arrays():
+    files = {"src/lib/x.ts", "src/app.ts", "web/app.ts", "web/ui/y.ts"}
+    configs = {
+        "node_modules/@acme/base/tsconfig.json": b'{"compilerOptions": {"baseUrl": "."}}',
+        "node_modules/shared/package.json": b'{"name": "shared", "tsconfig": "./cfg/tsconfig.app.json"}',
+        "node_modules/shared/cfg/tsconfig.app.json": b'{"compilerOptions": {"paths": {"~/*": ["ui/*"]}}}',
+        "tsconfig.json": b'{"extends": ["@acme/base/tsconfig.json", "@missing/pkg"]}',  # a missing one is skipped
+        "web/tsconfig.json": b'{"extends": "shared"}',
+    }
+    resolver = Resolver(files, {}, configs)
+    assert resolver.module("src/app.ts", "src/lib/x", "typescript") == "src/lib/x.ts"  # baseUrl from node_modules
+    assert resolver.module("web/app.ts", "~/y", "typescript") == "web/ui/y.ts"  # package.json `tsconfig` field
+
+
+def test_tsconfig_project_references_and_out_dir():
+    files = {"app/main.ts", "core/src/lib/x.ts"}
+    configs = {
+        "app/tsconfig.json": b'{"references": [{"path": "../core/tsconfig.json"}]}',
+        "core/tsconfig.json": b'{"compilerOptions": {"baseUrl": "src", "outDir": "dist", "rootDir": "src"}}',
+    }
+    resolver = Resolver(files, {}, configs)
+    assert resolver.module("app/main.ts", "lib/x", "typescript") == "core/src/lib/x.ts"  # via the referenced baseUrl
+    assert resolver.module("app/main.ts", "../core/dist/lib/x.js", "typescript") == "core/src/lib/x.ts"  # outDir -> rootDir
+
+
+def test_package_json_exports_and_imports():
+    files = {"pkgs/ui/src/index.ts", "pkgs/ui/src/main.ts", "pkgs/ui/src/button.tsx", "pkgs/ui/src/internal/a.ts", "pkgs/ui/lib/util.ts", "app/main.ts"}
+    configs = {
+        "pkgs/ui/package.json": b"""{"name": "@acme/ui",
+            "exports": {".": {"import": "./src/index.ts", "types": "./dist/main.d.ts"},
+                        "./components/*": "./src/*.tsx", "./components/secret": null},
+            "imports": {"#internal/*": "./src/internal/*.ts", "#util": {"node": "./lib/util.ts"}, "#dep": "@acme/ui"}}""",
+        "pkgs/ui/tsconfig.json": b'{"compilerOptions": {"outDir": "dist", "rootDir": "src"}}',
+    }
+    resolver = Resolver(files, {}, configs)
+    # `types` wins, and its built `.d.ts` maps back to the source through outDir/rootDir
+    assert resolver.module("app/main.ts", "@acme/ui", "typescript") == "pkgs/ui/src/main.ts"
+    assert resolver.module("app/main.ts", "@acme/ui/components/button", "typescript") == "pkgs/ui/src/button.tsx"
+    assert resolver.module("pkgs/ui/src/button.tsx", "#internal/a", "typescript") == "pkgs/ui/src/internal/a.ts"
+    assert resolver.module("pkgs/ui/src/button.tsx", "#util", "typescript") == "pkgs/ui/lib/util.ts"
+    assert resolver.module("pkgs/ui/src/button.tsx", "#dep", "typescript") == "pkgs/ui/src/main.ts"
+    assert resolver.module("app/main.ts", "@acme/ui/components/secret", "typescript") is None  # blocked by null
+    assert resolver.looks_internal("pkgs/ui/src/button.tsx", "#nope", "typescript")
+
+
 def test_python_source_roots():
     index = python_modules({"src/pkg/__init__.py", "src/pkg/core.py", "scripts/run.py"})
     assert index["pkg.core"] == "src/pkg/core.py" and index["pkg"] == "src/pkg/__init__.py"
