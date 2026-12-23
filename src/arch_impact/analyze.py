@@ -15,8 +15,8 @@ from .model import SCHEMA_VERSION, FileFacts, Hit, Report, area, label, split_id
 from .resolve import Resolver, is_config, prefixed
 
 UNSUPPORTED_CODE = {
-    ".go", ".java", ".kt", ".kts", ".rb", ".php", ".cs", ".rs", ".swift", ".scala", ".c", ".cc", ".cpp", ".h", ".hpp",
-    ".vue", ".svelte", ".dart", ".ex", ".exs", ".lua", ".sh", ".sql",
+    ".kt", ".kts", ".rb", ".php", ".cs", ".rs", ".swift", ".scala", ".c", ".cc", ".cpp", ".h", ".hpp",
+    ".dart", ".ex", ".exs", ".lua", ".sh", ".sql",
 }
 SEVERITY_ORDER = {"breaking": 0, "risky": 1, "info": 2}
 
@@ -97,7 +97,7 @@ def analyze(
         endpoints=endpoint_list(ctx, endpoint_breaks, hits),
         areas=area_list(hits, changes),
         tests=sorted({h.file for h in hits if h.test and h.hop > 0}),
-        languages=dict(Counter(FAMILY[f.lang] for f in head_facts.values())),
+        languages=dict(Counter(FAMILY.get(f.lang, f.lang) for f in head_facts.values())),
         warnings=warnings(changed, head_facts, graph) + ([f"{len(seeds)} changed symbols: impact followed for 2 links only"] if huge else []),
         stats={
             "files_changed": len(changed),
@@ -157,7 +157,7 @@ def warnings(changed: list, facts: dict[str, FileFacts], graph: Graph) -> list[s
     if graph.unresolved:
         examples = ", ".join(f"{spec} ({path}:{line})" for path, line, spec in graph.unresolved[:3])
         out.append(f"{len(graph.unresolved)} import(s) inside the repo could not be followed, e.g. {examples}")
-    skipped = Counter(PurePosixPath(new).suffix for status, _, new in changed if status != "D" and PurePosixPath(new).suffix in UNSUPPORTED_CODE)
+    skipped = Counter(PurePosixPath(new).suffix for status, _, new in changed if status != "D" and PurePosixPath(new).suffix in UNSUPPORTED_CODE and not language_of(new))
     if skipped:
         out.append("Not analysed (language not supported yet): " + ", ".join(f"{n} {ext}" for ext, n in sorted(skipped.items())))
     big = [new for status, _, new in changed if status != "D" and language_of(new) and new not in facts]

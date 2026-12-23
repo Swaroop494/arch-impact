@@ -11,6 +11,7 @@ TEST_PATH = re.compile(
     r"(^|/)(tests?|__tests__|spec|e2e)/"  # test folders
     r"|(^|/)(test_[^/]*|[^/]*_test|conftest)\.py$"  # pytest naming
     r"|\.(test|spec)\.[cm]?[jt]sx?$"  # jest / vitest naming
+    r"|_test\.go$|Tests?\.java$"  # go test / JUnit naming
 )
 
 

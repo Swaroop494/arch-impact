@@ -168,10 +168,14 @@ class Linker:
             if found and found.endswith("::<module>") and f.lang != "python":  # const x = require('./x'); x()
                 found = self.resolver.lookup(split_id(found)[0], "default") or found
             return [(found, "exact")] if found else []
-        if f.lang == "python":
+        if f.lang in ("go", "java"):  # another file of the same package needs no import
+            found = self.resolver.lookup(f.path, name)
+            if found:
+                return [(found, "exact")]
+        if f.lang in ("python", "java"):
             for imp in f.imports:
                 if imp.name == "*":
-                    target = self.resolver.module(f.path, imp.module, "python")
+                    target = self.resolver.module(f.path, imp.module, f.lang)
                     found = self.resolver.lookup(target, name) if target else None
                     if found:
                         return [(found, "exact")]
@@ -210,6 +214,10 @@ class Linker:
             return self._member(target, attr, "exact")  # an imported class: Model.create()
         if receiver in f.symbols and f.symbols[receiver].kind == "class":  # a class from this file
             return self._member(node_id(f.path, receiver), attr, "exact")
+        if f.lang == "java" and receiver[:1].isupper() and "." not in receiver:  # Helper.run(): a class of this package
+            classes = self.name(sym, receiver)
+            if classes:
+                return self._member(classes[0][0], attr, "exact")
         typ = sym.local_types.get(receiver) or self.module_types.get(receiver)
         if typ and depth < 3:
             return self._member_of_type(sym, typ, attr, depth)

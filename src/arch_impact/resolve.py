@@ -6,6 +6,10 @@ TypeScript / JavaScript: relative paths, index files, `.js` written for `.ts`, t
 `baseUrl` (nearest tsconfig, following `extends` to files or packages in the repo, and its project
 `references`), `outDir` mapped back to `rootDir`, and packages of the same monorepo with their
 package.json `exports` and `imports` maps.
+.vue and .svelte files are imported like scripts.
+Go: import paths under the module path of a go.mod; a package is a folder, so names are looked up in
+all of its files. Java: dotted names under source roots (repo root, src/, src/*/java/); classes of the
+same package (folder) need no import.
 """
 
 from __future__ import annotations
@@ -24,7 +28,9 @@ ASSET = re.compile(
     r"|mp[34]|wav|webm|wasm|glsl|vert|frag)(\?.*)?$"
 )
 CONDITIONS = ("types", "import", "module", "default", "require")  # package.json export conditions, most wanted first
-CONFIG = re.compile(r"(^|/)(tsconfig[^/]*\.json|jsconfig[^/]*\.json|package\.json)$")
+CONFIG = re.compile(r"(^|/)(tsconfig[^/]*\.json|jsconfig[^/]*\.json|package\.json|go\.mod)$")
+COMPONENTS = (".vue", ".svelte")
+JAVA_ROOT = re.compile(r"^(.*/)?src/[^/]+/java/")
 
 
 def is_config(path: str) -> bool:
@@ -106,7 +112,23 @@ class Resolver:
     def __init__(self, files: set[str], facts: dict[str, FileFacts], configs: dict[str, bytes]):
         self.files, self.facts = files, facts
         self.py_index = python_modules(files)
-        self.json = {path: parse_jsonc(data) for path, data in configs.items()}
+        self.json = {path: parse_jsonc(data) for path, data in configs.items() if not path.endswith("go.mod")}
+        self.go_modules = {
+            posixpath.dirname(path): m.group(1).decode()
+            for path, data in configs.items()
+            if path.endswith("go.mod") and (m := re.search(rb"^module\s+\"?([^\s\"]+)", data, re.M))
+        }
+        self.java_roots = {"", "src"} | {m.group(0).rstrip("/") for f in files if f.endswith(".java") and (m := JAVA_ROOT.match(f))}
+        self.folders: dict[str, list[str]] = {}  # Go / Java folder -> its code files
+        self.packages_index: dict[tuple[str, str], str] = {}  # (folder, top-level name) -> node id, for Go / Java
+        for path in sorted(files):
+            if path.endswith((".go", ".java")):
+                self.folders.setdefault(posixpath.dirname(path), []).append(path)
+        for path, f in sorted(facts.items()):
+            if f.lang in ("go", "java"):
+                for q in f.symbols:
+                    if "." not in q and q != "<module>":
+                        self.packages_index.setdefault((posixpath.dirname(path), q), node_id(path, q))
         self.packages = {
             cfg["name"]: posixpath.dirname(path)
             for path, cfg in self.json.items()
@@ -120,16 +142,20 @@ class Resolver:
     # import specifier -> file
 
     def module(self, importer: str, spec: str, lang: str) -> str | None:
-        key = (posixpath.dirname(importer), spec, lang == "python")
+        kind = lang if lang in ("python", "go", "java") else "script"
+        key = (posixpath.dirname(importer), spec, kind)
         if key not in self._modules:
-            self._modules[key] = self._python(importer, spec) if lang == "python" else self._script(importer, spec)
+            find = {"python": self._python, "go": self._go, "java": self._java}.get(kind, self._script)
+            self._modules[key] = find(importer, spec)
         return self._modules[key]
 
     def looks_internal(self, importer: str, spec: str, lang: str) -> bool:
         """Would we expect this import to be a file in the repo? Used to count imports we failed to follow."""
         if spec.startswith("."):
             return lang == "python" or not ASSET.search(spec)
-        if lang == "python" or ASSET.search(spec):
+        if lang == "go":
+            return any(spec == mod or spec.startswith(mod + "/") for mod in self.go_modules.values())
+        if lang in ("python", "java") or ASSET.search(spec):
             return False
         if spec.startswith("#"):  # package.json `imports`
             return True
@@ -156,6 +182,34 @@ class Resolver:
             if candidate in self.files:
                 return candidate
         return None
+
+    def _go(self, importer: str, spec: str) -> str | None:
+        """Any file of the package: lookups search the whole folder."""
+        for folder, mod in self.go_modules.items():
+            if spec == mod or spec.startswith(mod + "/"):
+                found = self._package(posixpath.join(folder, spec[len(mod) + 1 :]))
+                if found:
+                    return found
+        return None
+
+    def _java(self, importer: str, spec: str) -> str | None:
+        """a.b.C -> a/b/C.java; a.b.C.Inner and a.b.C.method -> C.java too; a.b (for a.b.*) -> a file of folder a/b."""
+        for root in sorted(self.java_roots, key=len, reverse=True):
+            parts = spec.split(".")
+            while parts:
+                base = posixpath.join(root, *parts)
+                if base + ".java" in self.files:
+                    return base + ".java"
+                parts.pop()
+            found = self._package(posixpath.join(root, *spec.split(".")))
+            if found:
+                return found
+        return None
+
+    def _package(self, folder: str) -> str | None:
+        folder = posixpath.normpath(folder)
+        code = [f for f in self.folders.get("" if folder == "." else folder, []) if not f.endswith("_test.go")]
+        return code[0] if code else None
 
     def _script(self, importer: str, spec: str) -> str | None:
         if ASSET.search(spec):
@@ -210,7 +264,7 @@ class Resolver:
 
     def _script_file(self, base: str) -> str | None:
         base = posixpath.normpath(base)
-        if base.endswith(SCRIPT_EXTENSIONS) and base in self.files:
+        if base.endswith(SCRIPT_EXTENSIONS + COMPONENTS) and base in self.files:
             return base
         stem, ext = posixpath.splitext(base)
         if ext in (".js", ".jsx", ".mjs", ".cjs"):  # ESM TypeScript writes './x.js' for './x.ts'
@@ -309,7 +363,8 @@ class Resolver:
             self._lookups[key] = None  # breaks import cycles
             facts = self.facts.get(path)
             if facts is not None:
-                self._lookups[key] = self._python_name(facts, name) if facts.lang == "python" else self._script_name(facts, name)
+                find = {"python": self._python_name, "go": self._package_name, "java": self._package_name}.get(facts.lang, self._script_name)
+                self._lookups[key] = find(facts, name)
         return self._lookups[key]
 
     def follow(self, facts: FileFacts, imp: Import) -> str | None:
@@ -350,6 +405,16 @@ class Resolver:
                 return node_id(sub, "<module>")
         return None
 
+    def _package_name(self, facts: FileFacts, name: str) -> str | None:
+        """Go / Java: a top-level name of the file or of another file in its folder (package), or a member of
+        the file's main class (import static a.B.name, import a.B.Inner)."""
+        if name in facts.symbols and "." not in name and name != "<module>":
+            return node_id(facts.path, name)
+        member = f"{posixpath.splitext(posixpath.basename(facts.path))[0]}.{name}"
+        if facts.lang == "java" and member in facts.symbols:
+            return node_id(facts.path, member)
+        return self.packages_index.get((posixpath.dirname(facts.path), name))
+
     def _script_name(self, facts: FileFacts, name: str) -> str | None:
         local = facts.exports.get(name)
         if local is not None:
@@ -370,6 +435,8 @@ class Resolver:
         if not facts.exports and not any(i.reexport for i in facts.imports):  # CommonJS or a plain script
             if name in facts.symbols and "." not in name and name != "<module>":
                 return node_id(facts.path, name)
+        if name == "default" and facts.path.endswith(COMPONENTS):  # import Comp from './Comp.vue': the component
+            return node_id(facts.path, "<module>")
         return None
 
 
