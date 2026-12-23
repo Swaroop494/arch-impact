@@ -1,0 +1,25 @@
+[project]
+name = "arch-impact"
+version = "0.1.0"
+description = "Semantic diff and architectural impact analysis for pull requests, built on Tree-sitter."
+readme = "README.md"
+requires-python = ">=3.11"
+license = "MIT"
+dependencies = [
+    "tree-sitter>=0.27.0",
+    "tree-sitter-javascript>=0.25.0",
+    "tree-sitter-python>=0.25.0",
+    "tree-sitter-typescript>=0.23.2",
+]
+
+[project.scripts]
+arch-impact = "arch_impact.cli:main"
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[dependency-groups]
+dev = [
+    "pytest>=9.2.0",
+]
