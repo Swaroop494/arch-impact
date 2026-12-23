@@ -32,6 +32,12 @@ RISKY (1)
 - **Impact map**: a Mermaid diagram running from the change, through what depends on it, to the
   endpoints. It renders inside GitHub comments.
 - **Risk score**: 0–100 from seven weighted factors, each shown in the report.
+- **Interactive impact map**: one self-contained HTML file (`--format html`), drawn as a transit map.
+  Each changed symbol starts a line, each station to its right depends on it, and the last stop is the
+  endpoints. Pick a station to see its signature before and after, who calls it and where, and the path
+  back to the change. Filters for severity, confidence, depth, area and tests. Dark by default with a
+  light theme for printing. It works without JavaScript and by keyboard, honours reduced motion, and
+  escapes all code-derived text under a strict Content-Security-Policy.
 
 Each link between two pieces of code has a confidence: **exact** (followed through imports), **likely**
 (a method on an object whose class was inferred) or **possible** (matched by method name only, hidden
@@ -53,7 +59,7 @@ uv run arch-impact render report.json --format md         # a saved JSON report 
 ```
 
 - Formats: `text` (default), `md` (a pull-request comment with a map), `json` (schema version 1),
-  `mermaid`, `annotations` (GitHub Actions workflow commands).
+  `mermaid`, `html` (the interactive impact map), `annotations` (GitHub Actions workflow commands).
 - Gates: `--fail-on breaking|risky`, `--fail-on-risk low|medium|high|critical`.
 - Exit codes: 0 done, 1 a gate was reached, 2 error.
 - Other options: `--repo PATH`, `--depth N` (default 4), `--all`, `--cache DIR` (or `ARCH_IMPACT_CACHE`):
@@ -89,7 +95,7 @@ checkout of the PR.
 
 Each run writes the report to the job summary, keeps one comment up to date (found by
 `<!-- arch-impact -->`), annotates the top breaking and risky findings on their lines, and uploads
-`report.md` and `report.json` as the `arch-impact` artifact. Inputs: `base`, `fail-on`, `fail-on-risk`,
+`report.md`, `report.json` and `impact-map.html` as the `arch-impact` artifact. Inputs: `base`, `fail-on`, `fail-on-risk`,
 `comment` (auto, always, never), `annotations`, `cache`, `python-version`, `args`, `artifact-name`.
 Outputs: `risk-level`, `risk-score`, `breaking`, `report-json`.
 

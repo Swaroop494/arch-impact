@@ -13,7 +13,7 @@ Why each decision went the way it did: [research.md](research.md).
 4. **CI default:** informational. Gates are opt-in: `--fail-on breaking|risky`, `--fail-on-risk LEVEL`.
 5. **Name:** `arch-impact` (free on PyPI; check the Marketplace before release). MIT.
 6. **Bar:** equal to or better than pr-impact and blast-radius; the comparison is in research.md §4.
-7. **Report look:** chosen at the start of Phase 3, with your four-direction step.
+7. **Report look:** a transit map (Phase 3), chosen 2026-12-23.
 
 ## Phase 0 · Spike and homework — done
 
@@ -75,16 +75,23 @@ Changed from the plan: no `git grep -w` pre-filter (dependents of dependents can
 for the changed names, and the blob cache already removes most parse time), and huge PRs get a shallower
 walk instead of a module-level map.
 
-## Phase 3 · Interactive impact map — next
+## Phase 3 · Interactive impact map — done
 
-- [ ] First, your direction step: research, then 4 options built on one idea from the subject. No 3D
-      scene by default, since this is a dense work screen.
-- [ ] One self-contained HTML file from the JSON report:
-  - laid out as change → impacted code → endpoints
-  - filters for severity, confidence, depth and area
-  - a side panel with the signature before and after, the call sites and the path
-- [ ] Works without JS, works fully by keyboard, honours reduced motion, and escapes all code-derived text.
-- [ ] Done when: two people new to a PR can say what breaks and why within 30 s.
+- [x] Direction (2026-12-23): a transit map in your usual style: glass surfaces, a spring tab pill, the
+      panel rising from the station it belongs to. Dark by default, light theme for printing, subtle motion.
+- [x] `--format html` (and `render report.json --format html`): one self-contained file, also in the
+      Action's artifact.
+  - laid out as change → impacted code → endpoints: each changed symbol starts a coloured line, one column
+    per link, endpoints as termini, removed symbols as ghost stations, breaks as red dashed links
+  - tidy-tree layout: a parent sits level with its first dependent; a fan of dependents shares a trunk
+  - filters for severity, confidence, depth, area and tests
+  - a side panel with the signature before and after, findings, the path back to the change and the
+    call sites (`Hit.at`, new in the JSON, with a default so older reports still load)
+  - a lead that says how many things break, with one card per break linking to its station
+- [x] Works without JS (filters, tabs and theme are CSS `:has`, the panel is `:target`), works by keyboard
+      (arrows travel along lines and columns, Esc closes), honours reduced motion, escapes all code-derived
+      text, and a hash-based CSP allows only its own style and script.
+- [ ] Done when: two people new to a PR can say what breaks and why within 30 s. Needs two real people.
 
 ## Phase 4 · Deeper contracts and architecture
 
