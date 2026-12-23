@@ -43,8 +43,9 @@ Each link between two pieces of code has a confidence: **exact** (followed throu
 (a method on an object whose class was inferred) or **possible** (matched by method name only, hidden
 unless you pass `--all`).
 
-Languages: Python, TypeScript, TSX, JavaScript. Frameworks: FastAPI, Flask, Express-style routers
-(with router prefixes), NestJS, Django, Next.js (app and pages routers), TanStack Router.
+Languages: Python, TypeScript, TSX, JavaScript, Go, Java, and the scripts of Vue and Svelte components;
+`pip install arch-impact[all-languages]` adds symbol-level facts for about a dozen more. Frameworks: FastAPI, Flask, Express-style routers
+(with router prefixes), NestJS, Django, Go net/http, Spring, Next.js (app and pages routers), TanStack Router.
 
 ## Use it
 

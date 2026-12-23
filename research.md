@@ -209,6 +209,10 @@ Dogfooding led to these fixes, all covered by tests now:
   `tsconfig*.json`, `jsconfig*.json` or `package.json`.
 - Spec checks were tested with a fake tool; the buf and graphql-inspector output formats come from their
   docs, not real runs. Added or deleted specs aren't checked, and buf sees the changed `.proto` alone.
+- Go: a method links to its type only within one file; chained receivers (`s.repo.Find()`) match by name;
+  only net/http routes. Java: overloads are told apart by name only; no inheritance. Vue/Svelte template
+  uses are invisible, so every script import counts as used. The language-pack extractor has no imports
+  and was never run here (it isn't installed by default).
 - Cycles are found between files, not areas; imports inside functions don't count.
 - Python decides what is "public" by `__all__` or `__init__.py`. JS/TS uses explicit exports, in packages
   whose package.json isn't `"private": true`.

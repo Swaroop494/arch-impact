@@ -109,8 +109,9 @@ walk instead of a module-level map.
 
 ## Phase 5 · More languages and precision
 
-- [ ] Go and Java adapters (Syntheos has Java). Vue and Svelte script blocks. tree-sitter-language-pack
-      for the long tail.
+- [x] Go and Java adapters (symbols, imports via go.mod and source roots, calls, net/http and Spring
+      routes). Vue and Svelte script blocks. tree-sitter-language-pack for the long tail, as the optional
+      `arch-impact[all-languages]` extra (symbols only, no imports).
 - [ ] A precise mode that reads SCIP indexes when the repo has them.
 - [ ] A GitHub App, only if installing org-wide with zero config matters.
 
