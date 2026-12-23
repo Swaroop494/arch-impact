@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections import Counter, defaultdict
 from pathlib import Path, PurePosixPath
 
-from . import git, model, owners, rules, semdiff
+from . import git, model, owners, rules, semdiff, specs
 from .cache import FactCache
 from .config import Config, load
 from .graph import RANK, Graph, build
@@ -63,7 +63,7 @@ def analyze(
         for status, old, new in changed
     ]
     changes = semdiff.diff([p for p in pairs if p[3] is not None or p[4] is not None])
-    ctx = rules.Context(root, head, head_facts, base_facts, rh, rb, graph, changes, changed, config)
+    ctx = rules.Context(root, head, head_facts, base_facts, rh, rb, graph, changes, changed, config, base_rev=merge_base)
 
     findings, broken = rules.stale_references(ctx)
     # edits to tests can't break production code: they stay in the diff but don't start the walk
@@ -79,6 +79,7 @@ def analyze(
     findings += mismatches + endpoint_breaks + rules.affected_endpoints(ctx)
     findings += rules.api_changes(ctx, checked, {f.change for f in mismatches}, stale)
     findings += rules.wide_changes(ctx) + rules.new_dependencies(ctx) + untested + rules.stale_docs(ctx) + rules.config_changes(ctx)
+    findings += rules.forbidden_dependencies(ctx) + rules.new_cycles(ctx) + specs.spec_changes(ctx)
     findings = [f for f in findings if not config.ignored(f.rule, f.file)]
     findings.sort(key=lambda f: (SEVERITY_ORDER[f.severity], f.rule, f.file, f.line))
 

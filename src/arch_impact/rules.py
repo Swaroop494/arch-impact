@@ -11,6 +11,7 @@ from __future__ import annotations
 import re
 from collections import Counter, defaultdict
 from dataclasses import dataclass, field
+from fnmatch import fnmatchcase
 from pathlib import Path
 
 from . import git
@@ -48,6 +49,7 @@ class Context:
     changed: list[tuple[str, str, str]]  # (status, old path, new path)
     config: Config = field(default_factory=Config)
     reached: dict[str, tuple] = field(default_factory=dict)
+    base_rev: str | None = None  # the merge base
 
     def __post_init__(self) -> None:
         self.changed_new = {new for status, _, new in self.changed if status != "D"}
@@ -355,6 +357,16 @@ def new_dependencies(ctx: Context) -> list[Finding]:
         if path not in ctx.changed_new:
             existing[area(path)] |= {area(t) for imp in f.imports if (t := ctx.rh.module(path, imp.module, f.lang))}
     out, seen = [], set()
+    for new, imp, source, dest in added_area_imports(ctx):
+        if dest in existing[source] or (source, dest) in seen:
+            continue
+        seen.add((source, dest))
+        out.append(Finding("info", "new-dependency", f"{tick(source)} now depends on {tick(dest)}; nothing in {tick(source)} imported it before", new, imp.line))
+    return out
+
+
+def added_area_imports(ctx: Context):
+    """(file, import, its area, imported area) for imports into another area that the changed file didn't have before."""
     for status, old, new in ctx.changed:
         after = ctx.head.get(new) if status != "D" else None
         if after is None or after.is_test:  # tests may import anything
@@ -365,10 +377,73 @@ def new_dependencies(ctx: Context) -> list[Finding]:
         for imp in after.imports:
             target = ctx.rh.module(new, imp.module, after.lang)
             dest = area(target) if target else None
-            if dest is None or dest == source or dest in had or dest in existing[source] or (source, dest) in seen:
+            if dest is not None and dest != source and dest not in had:
+                yield new, imp, source, dest
+
+
+def forbidden_dependencies(ctx: Context) -> list[Finding]:
+    """New imports that cross a `forbid = ["from -> to"]` rule from the config. Older ones are left alone."""
+    out = []
+    for new, imp, source, dest in added_area_imports(ctx):
+        rule = next((f"{s} -> {d}" for s, d in ctx.config.forbid if fnmatchcase(source, s) and fnmatchcase(dest, d)), None)
+        if rule:
+            message = f"imports {tick(imp.module)}, so {tick(source)} now depends on {tick(dest)}; the config forbids {tick(rule)}"
+            out.append(Finding("breaking", "forbidden-dependency", message, new, imp.line))
+    return out
+
+
+def import_graph(resolver: Resolver, facts: dict[str, FileFacts], rename: dict[str, str]) -> dict[str, set[str]]:
+    """File -> files it imports at load time. Imports inside functions are left out: they are how cycles get broken."""
+    graph = {}
+    for path, f in facts.items():
+        if not f.is_test:
+            targets = {t for imp in f.imports if imp.scope == "<module>" and (t := resolver.module(path, imp.module, f.lang))}
+            graph[rename.get(path, path)] = {rename.get(t, t) for t in targets} - {rename.get(path, path)}
+    return graph
+
+
+def route(graph: dict[str, set[str]], start: str, goal: str) -> list[str] | None:
+    """The shortest import path from start to goal (breadth first), or None."""
+    came = {start: ""}
+    frontier = [start]
+    while frontier:
+        nxt = []
+        for node in frontier:
+            if node == goal:
+                path = [node]
+                while came[path[-1]]:
+                    path.append(came[path[-1]])
+                return path[::-1]
+            for t in sorted(graph.get(node, ())):
+                if t not in came:
+                    came[t] = node
+                    nxt.append(t)
+        frontier = nxt
+    return None
+
+
+def new_cycles(ctx: Context) -> list[Finding]:
+    """Import cycles between files that this change closes; cycles that were already there are not reported."""
+    after = import_graph(ctx.rh, ctx.head, {})
+    unchanged = {p: f for p, f in ctx.head.items() if p not in ctx.changed_new}
+    before = import_graph(ctx.rb, unchanged | ctx.base, ctx.renamed_files)
+    out, seen = [], set()
+    for status, _, new in ctx.changed:
+        f = ctx.head.get(new) if status != "D" else None
+        if f is None or new not in after:
+            continue
+        for imp in f.imports:
+            target = ctx.rh.module(new, imp.module, f.lang) if imp.scope == "<module>" else None
+            if target is None or target == new or target in before.get(new, ()):
                 continue
-            seen.add((source, dest))
-            out.append(Finding("info", "new-dependency", f"{tick(source)} now depends on {tick(dest)}; nothing in {tick(source)} imported it before", new, imp.line))
+            back = route(after, target, new)
+            if back is None or frozenset(back) in seen:
+                continue
+            if route(before, target, new) and route(before, new, target):  # the two were already in one cycle
+                continue
+            seen.add(frozenset(back))
+            cycle = " → ".join([new, *back])
+            out.append(Finding("risky", "new-cycle", f"this import closes a cycle: {tick(cycle)}", new, imp.line))
     return out
 
 

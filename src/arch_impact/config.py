@@ -29,6 +29,8 @@ class Config:
     fail_on_risk: str | None = None
     depth: int | None = None
     huge_pr: int = 400  # changed symbols above which the walk is cut to 2 hops
+    forbid: list[tuple[str, str]] = field(default_factory=list)  # (from area glob, to area glob) imports must not cross
+    spec_tools: bool = True  # run oasdiff / buf / graphql-inspector on changed spec files when installed
 
     def wanted(self, path: str) -> bool:
         if self.include and not any(fnmatchcase(path, g) for g in self.include):
@@ -78,6 +80,12 @@ def parse(table: dict, where: str) -> Config:
             cfg.fail_on = _choice(value, FAIL_ON, f"{where}: {key}")
         elif name == "fail_on_risk":
             cfg.fail_on_risk = _choice(value, LEVELS, f"{where}: {key}")
+        elif name == "forbid":
+            cfg.forbid = [_rule(rule, f"{where}: {key}") for rule in _strings(value, f"{where}: {key}")]
+        elif name == "spec_tools":
+            if not isinstance(value, bool):
+                raise ConfigError(f"{where}: {key} must be true or false")
+            cfg.spec_tools = value
         elif name in ("depth", "huge_pr"):
             if not isinstance(value, int) or isinstance(value, bool) or value < 1:
                 raise ConfigError(f"{where}: {key} must be a whole number above 0")
@@ -93,6 +101,13 @@ def _strings(value, where: str) -> list[str]:
     if not isinstance(value, list) or not all(isinstance(v, str) for v in value):
         raise ConfigError(f"{where} must be a list of strings")
     return value
+
+
+def _rule(rule: str, where: str) -> tuple[str, str]:
+    source, arrow, dest = (part.strip() for part in rule.partition("->"))
+    if not (arrow and source and dest):
+        raise ConfigError(f"{where}: {rule!r} must look like \"from-area -> to-area\"")
+    return source, dest
 
 
 def _choice(value, choices: tuple[str, ...], where: str) -> str:
