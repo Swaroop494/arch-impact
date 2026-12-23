@@ -33,6 +33,8 @@ def render(report: Report, limit: int = 25) -> str:
             "Impact by area: "
             + " · ".join(f"{a['area']} {a['direct'] + a['indirect']} ({a['direct']} direct)" for a in report.areas[:8] if a["direct"] + a["indirect"])
         )
+    if report.owners:
+        out.append("Owners: " + " · ".join(f"{o['owner']} ({o['changed']} changed, {o['impacted']} impacted)" for o in report.owners[:8]))
     if report.tests:
         out.append("Tests that reach the change: " + ", ".join(report.tests[:limit]))
     real = [c for c in report.changes if c.kind != "formatting"]

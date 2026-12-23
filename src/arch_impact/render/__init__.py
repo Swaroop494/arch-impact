@@ -1,4 +1,5 @@
-"""Report renderers: text for terminals, Markdown for pull requests, Mermaid for the map, JSON for tools."""
+"""Report renderers: text for terminals, Markdown for pull requests, Mermaid for the map, JSON for tools,
+annotations for GitHub Actions."""
 
 from __future__ import annotations
 
@@ -6,9 +7,9 @@ import json
 from dataclasses import asdict
 
 from ..model import Report
-from . import markdown, mermaid, text
+from . import github, markdown, mermaid, text
 
-FORMATS = ("text", "md", "json", "mermaid")
+FORMATS = ("text", "md", "json", "mermaid", "annotations")
 
 
 def render(report: Report, fmt: str) -> str:
@@ -18,4 +19,6 @@ def render(report: Report, fmt: str) -> str:
         return markdown.render(report)
     if fmt == "mermaid":
         return mermaid.render(report)
+    if fmt == "annotations":
+        return github.render(report)
     return text.render(report)

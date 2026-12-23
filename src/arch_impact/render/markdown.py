@@ -71,6 +71,9 @@ def _render(report: Report, limit: int, map_nodes: int) -> str:
     if report.areas:
         rows = [f"- {code(a['area'])}: {a['changed']} changed, {a['direct']} direct, {a['indirect']} indirect" for a in report.areas[:limit]]
         out += ["", _details("Impact by area", rows)]
+    if report.owners:
+        rows = [f"- {code(o['owner'])}: {o['changed']} changed, {o['impacted']} impacted ({', '.join(code(a) for a in o['areas'][:5])})" for o in report.owners[:limit]]
+        out += ["", _details(f"Owners of changed and impacted code ({len(report.owners)})", rows)]
     if report.tests:
         rows = [f"- {code(t)}" for t in report.tests[:limit]]
         out += ["", _details(f"Tests that reach this change ({len(report.tests)})", rows)]
