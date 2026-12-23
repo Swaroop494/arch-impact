@@ -11,10 +11,12 @@ permissions:
 jobs:
   analyse:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v6
         with:
           fetch-depth: 0 # the merge base must be in the clone
+          persist-credentials: false # PR code runs here: leave no token in .git/config
       - uses: ./ # in your repo: Swaroop494/arch-impact@v0
         with:
           comment: never # arch-impact-comment.yml comments, for fork PRs too

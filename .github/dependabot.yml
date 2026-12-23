@@ -1,0 +1,17 @@
+# Keeps the pinned actions and Python dependencies current, with security fixes as pull requests.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directories: ["/", "/comment"]
+    schedule:
+      interval: weekly
+    groups:
+      actions:
+        patterns: ["*"]
+  - package-ecosystem: uv
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      python:
+        patterns: ["*"]
