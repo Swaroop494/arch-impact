@@ -27,7 +27,7 @@ runs:
         path: ${{ runner.temp }}/arch-impact-comment
 
     - name: Post or update the comment
-      uses: actions/github-script@v8
+      uses: actions/github-script@v9
       env:
         ACTION_PATH: ${{ github.action_path }}
         FOLDER: ${{ runner.temp }}/arch-impact-comment

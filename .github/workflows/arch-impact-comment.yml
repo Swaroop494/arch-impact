@@ -18,7 +18,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v6 # the default branch, not the PR; only to use ./comment below
+      - uses: actions/checkout@v7 # the default branch, not the PR; only to use ./comment below
         with:
           persist-credentials: false
       - uses: ./comment # in your repo: Swaroop494/arch-impact/comment@v0
